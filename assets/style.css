@@ -305,6 +305,61 @@
     padding-left: 6px;
 }
 
+/* Bloc Titre / Description intercalaire */
+.pp-qbtn-sec {
+    background: #edf4f8;
+    border-color: var(--pp-primary);
+    color: var(--pp-primary);
+}
+.pp-item-section {
+    background: #f4f8fb;
+    border: 1px solid #bfd3e2;
+    border-left: 4px solid var(--pp-primary);
+}
+.pp-item-section.pp-sec-lv1 {
+    background: #eaf2f8;
+    border-left-width: 5px;
+}
+.pp-item-section.pp-sec-lv3 {
+    background: #f9fafb;
+    border-left: 3px solid #94a3b8;
+}
+.pp-sec-top {
+    display: grid;
+    grid-template-columns: auto 235px 1fr;
+    gap: 6px;
+    align-items: center;
+}
+@media (max-width: 900px) {
+    .pp-sec-top { grid-template-columns: 1fr; }
+}
+.pp-sec-pill {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--pp-primary);
+    background: #dcebf5;
+    padding: 3px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+.pp-item-section textarea.pp-textarea {
+    resize: vertical;
+    min-height: 44px;
+    line-height: 1.35;
+}
+.pp-pv-sec {
+    border: 1px solid #cbd5e1;
+    border-left-width: 4px;
+    border-radius: 5px;
+    padding: 5px 8px;
+    margin: 5px 0;
+}
+.pp-pv-sec-lv1 { border-left-width: 5px; padding: 6px 9px; }
+.pp-pv-sec-lv3 { border-left-width: 2.5px; padding: 4px 8px; }
+.pp-pv-sec-title { font-weight: 700; }
+.pp-pv-sec-desc { font-size: 10.5px; color: #334155; margin-top: 2px; line-height: 1.35; }
+.pp-pv-sec-desc.is-italic { font-style: italic; color: #475569; }
+
 .pp-drag-handle {
     cursor: grab;
     color: #94a3b8;

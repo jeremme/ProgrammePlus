@@ -51,6 +51,8 @@ $sections = $plan['sections'];
  * tout en corrigeant la largeur du titre pour le format Paysage (L).
  */
 class ProgrammeOrisPDF extends OrisPDF {
+    public $programmeFooterNote = '';
+
     public function Header() {
         $LeftStart = 10;
         $RightStart = 10;
@@ -115,6 +117,21 @@ class ProgrammeOrisPDF extends OrisPDF {
         $this->SetFont($this->FontStd, '', 8);
         $this->lastY = OrisPDF::topStart - 4;
         $this->SetXY(OrisPDF::leftMargin, $this->lastY);
+    }
+
+    public function Footer() {
+        if ($this->programmeFooterNote !== '') {
+            $TopStart = ($this->h - (15 + $this->extraBottomMargin));
+            $this->SetFont($this->FontStd, 'I', 7.5);
+            $this->SetTextColor(71, 85, 105);
+            $noteW = $this->w - 20;
+            $lines = max(1, (int)$this->getNumLines($this->programmeFooterNote, $noteW));
+            $noteH = $lines * 3.6;
+            $this->SetXY(10, $TopStart - $noteH - 1.2);
+            $this->MultiCell($noteW, 3.6, $this->programmeFooterNote, 0, 'C', false);
+            $this->SetTextColor(0, 0, 0);
+        }
+        parent::Footer();
     }
 }
 
@@ -194,7 +211,13 @@ class ProgrammePdfRenderer {
 
     private function refreshBounds() {
         $this->topY = OrisPDF::topStart - 5;
-        $this->bottomY = $this->pdf->getPageHeight() - (OrisPDF::bottomMargin + $this->pdf->extraBottomMargin + 2);
+        $noteReserve = 0;
+        if (!empty($this->settings['footer_note'])) {
+            $this->pdf->SetFont($this->pdf->FontStd, 'I', 7.5);
+            $noteH = max(3.8, $this->pdf->getStringHeight($this->pageW(), $this->settings['footer_note']));
+            $noteReserve = $noteH + 3.0;
+        }
+        $this->bottomY = $this->pdf->getPageHeight() - (OrisPDF::bottomMargin + $this->pdf->extraBottomMargin + 2 + $noteReserve);
     }
 
     private function addNewPage($reuseExistingNext = false) {
@@ -315,22 +338,6 @@ class ProgrammePdfRenderer {
                 }
             }
         }
-
-        // Note de bas de programme
-        if (!empty($this->settings['footer_note'])) {
-            $this->pdf->Ln($this->isCompact ? 2.0 : 3.5);
-            $this->ensureSpace(8);
-            $this->pdf->SetX($this->marginL);
-            $this->pdf->SetFont($this->pdf->FontStd, 'I', $this->isCompact ? 7.2 : 8.0);
-            $this->setTextHex('#475569');
-            $this->setDrawHex($this->theme['border']);
-            $this->pdf->SetLineWidth(0.2);
-            $y = $this->pdf->GetY();
-            $this->pdf->Line($this->marginL, $y, $this->marginL + $this->pageW(), $y);
-            $this->pdf->Ln(1.2);
-            $this->pdf->SetX($this->marginL);
-            $this->pdf->MultiCell($this->pageW(), 4, $this->settings['footer_note'], 0, 'L');
-        }
     }
 
     // =========================================================================
@@ -407,6 +414,131 @@ class ProgrammePdfRenderer {
         }
 
         $this->pdf->SetY($y + $h + ($this->isCompact ? 0.8 : 1.4));
+        $this->pdf->SetTextColor(0, 0, 0);
+    }
+
+    // =========================================================================
+    // BLOC TITRE / DESCRIPTION INTERCALAIRE (H1 / H2 / H3 — titre & description optionnels)
+    // =========================================================================
+    private function sectionStyles($level, $isHl) {
+        $lv = in_array((int)$level, array(1, 2, 3), true) ? (int)$level : 2;
+        if ($lv === 1) {
+            return array(
+                'level'      => 1,
+                'title_fs'   => $this->isCompact ? 9.4 : 10.6,
+                'desc_fs'    => $this->isCompact ? 7.3 : 8.2,
+                'pad_y'      => $this->isCompact ? 1.8 : 2.4,
+                'margin_top' => $this->isCompact ? 1.4 : 2.2,
+                'margin_bot' => $this->isCompact ? 1.0 : 1.5,
+                'bar_w'      => 2.4,
+                'bg'         => ($isHl && !$this->isBw) ? '#fef3c7' : $this->theme['soft'],
+                'border'     => ($isHl && !$this->isBw) ? '#f59e0b' : $this->theme['border'],
+                'bar'        => ($isHl && !$this->isBw) ? '#d97706' : $this->theme['primary'],
+                'title_col'  => ($isHl && !$this->isBw) ? '#92400e' : $this->theme['primary'],
+                'desc_col'   => '#1e293b',
+                'desc_style' => '',
+            );
+        }
+        if ($lv === 3) {
+            return array(
+                'level'      => 3,
+                'title_fs'   => $this->isCompact ? 7.6 : 8.4,
+                'desc_fs'    => $this->isCompact ? 6.9 : 7.6,
+                'pad_y'      => $this->isCompact ? 1.1 : 1.5,
+                'margin_top' => $this->isCompact ? 0.8 : 1.2,
+                'margin_bot' => $this->isCompact ? 0.8 : 1.2,
+                'bar_w'      => 1.0,
+                'bg'         => ($isHl && !$this->isBw) ? '#fffbeb' : '#ffffff',
+                'border'     => ($isHl && !$this->isBw) ? '#fcd34d' : '#e2e8f0',
+                'bar'        => ($isHl && !$this->isBw) ? '#d97706' : '#94a3b8',
+                'title_col'  => '#334155',
+                'desc_col'   => '#475569',
+                'desc_style' => 'I',
+            );
+        }
+        // Niveau 2 (défaut : sous-titre)
+        return array(
+            'level'      => 2,
+            'title_fs'   => $this->isCompact ? 8.4 : 9.4,
+            'desc_fs'    => $this->isCompact ? 7.1 : 7.9,
+            'pad_y'      => $this->isCompact ? 1.4 : 1.9,
+            'margin_top' => $this->isCompact ? 1.1 : 1.6,
+            'margin_bot' => $this->isCompact ? 0.9 : 1.3,
+            'bar_w'      => 1.6,
+            'bg'         => ($isHl && !$this->isBw) ? '#fffbeb' : '#f8fafc',
+            'border'     => ($isHl && !$this->isBw) ? '#f59e0b' : '#cbd5e1',
+            'bar'        => ($isHl && !$this->isBw) ? '#d97706' : $this->theme['primary'],
+            'title_col'  => ($isHl && !$this->isBw) ? '#92400e' : $this->theme['primary'],
+            'desc_col'   => '#334155',
+            'desc_style' => '',
+        );
+    }
+
+    private function measureSectionBanner($w, $it) {
+        $title = trim((string)($it['title'] ?? ''));
+        $desc  = trim((string)($it['subtitle'] ?? ''));
+        if ($title === '' && $desc === '') return 0;
+
+        $st = $this->sectionStyles($it['heading_level'] ?? 2, !empty($it['highlight']));
+        $innerW = $w - ($st['bar_w'] + 5.0);
+        $boxH = $st['pad_y'] * 2;
+        if ($title !== '') {
+            $this->pdf->SetFont($this->pdf->FontStd, 'B', $st['title_fs']);
+            $boxH += $this->pdf->getStringHeight($innerW, $title);
+        }
+        if ($desc !== '') {
+            $this->pdf->SetFont($this->pdf->FontStd, $st['desc_style'], $st['desc_fs']);
+            $boxH += ($title !== '' ? 0.8 : 0) + $this->pdf->getStringHeight($innerW, $desc);
+        }
+        return $st['margin_top'] + $boxH + $st['margin_bot'];
+    }
+
+    private function drawSectionBanner($x, $w, $it) {
+        $title = trim((string)($it['title'] ?? ''));
+        $desc  = trim((string)($it['subtitle'] ?? ''));
+        if ($title === '' && $desc === '') return;
+
+        $st = $this->sectionStyles($it['heading_level'] ?? 2, !empty($it['highlight']));
+        $innerW = $w - ($st['bar_w'] + 5.0);
+        $boxH = $st['pad_y'] * 2;
+        $titleH = 0;
+        if ($title !== '') {
+            $this->pdf->SetFont($this->pdf->FontStd, 'B', $st['title_fs']);
+            $titleH = $this->pdf->getStringHeight($innerW, $title);
+            $boxH += $titleH;
+        }
+        if ($desc !== '') {
+            $this->pdf->SetFont($this->pdf->FontStd, $st['desc_style'], $st['desc_fs']);
+            $boxH += ($title !== '' ? 0.8 : 0) + $this->pdf->getStringHeight($innerW, $desc);
+        }
+
+        $y = $this->pdf->GetY() + $st['margin_top'];
+        $this->setFillHex($st['bg']);
+        $this->setDrawHex($st['border']);
+        $this->pdf->SetLineWidth(0.2);
+        $this->pdf->RoundedRect($x, $y, $w, $boxH, 1.0, '1111', 'DF');
+
+        $this->setFillHex($st['bar']);
+        $this->pdf->Rect($x, $y + 0.2, $st['bar_w'], $boxH - 0.4, 'F');
+
+        $textX = $x + $st['bar_w'] + 2.6;
+        $curY = $y + $st['pad_y'];
+        if ($title !== '') {
+            $this->pdf->SetXY($textX, $curY);
+            $this->setTextHex($st['title_col']);
+            $this->pdf->SetFont($this->pdf->FontStd, 'B', $st['title_fs']);
+            $lineH = $st['level'] === 1 ? ($this->isCompact ? 4.2 : 4.8) : ($this->isCompact ? 3.7 : 4.2);
+            $this->pdf->MultiCell($innerW, $lineH, $title, 0, 'L', false);
+            $curY += $titleH + 0.8;
+        }
+        if ($desc !== '') {
+            $this->pdf->SetXY($textX, $curY);
+            $this->setTextHex($st['desc_col']);
+            $this->pdf->SetFont($this->pdf->FontStd, $st['desc_style'], $st['desc_fs']);
+            $this->pdf->MultiCell($innerW, $this->isCompact ? 3.3 : 3.8, $desc, 0, 'L', false);
+        }
+
+        $this->pdf->SetY($y + $boxH + $st['margin_bot']);
         $this->pdf->SetTextColor(0, 0, 0);
     }
 
@@ -585,7 +717,12 @@ class ProgrammePdfRenderer {
 
         // Éviter un en-tête de départ orphelin ou une coupure inutile si tout le bloc tient sur 1 page
         $headH = $this->measureDepartHeader($w, $blk) + ($this->isCompact ? 5 : 6);
-        $firstRowH = !empty($slots) ? $this->measureTableSlot($wMain, $slots[0]) : 6;
+        $firstRowH = 6;
+        if (!empty($slots)) {
+            $firstRowH = !empty($slots[0]['is_section'])
+                ? $this->measureSectionBanner($w, $slots[0]['items'][0])
+                : $this->measureTableSlot($wMain, $slots[0]);
+        }
         if ($allowPageBreak) {
             $fullBlkH = $this->estimateBlockHeight($w, $blk);
             $availNow = $this->bottomY - $this->pdf->GetY();
@@ -607,9 +744,32 @@ class ProgrammePdfRenderer {
             return;
         }
 
-        $this->drawTableHeader($x, $w);
+        // Ne dessiner l'en-tête du tableau que s'il y a au moins une étape normale
+        $hasRegular = false;
+        foreach ($slots as $sl) { if (empty($sl['is_section'])) { $hasRegular = true; break; } }
+        if ($hasRegular) {
+            $this->drawTableHeader($x, $w);
+        }
 
+        $rowVisualIdx = 0;
         foreach ($slots as $idx => $slot) {
+            if (!empty($slot['is_section'])) {
+                $secIt = $slot['items'][0];
+                $secH = $this->measureSectionBanner($w, $secIt);
+                if ($allowPageBreak && ($this->pdf->GetY() + $secH > $this->bottomY)) {
+                    $this->addNewPage($reuseNextPage);
+                    if ($blk['name'] !== '') {
+                        $contBlk = $blk;
+                        $contBlk['name'] = $blk['name'] . ' (suite)';
+                        $contBlk['categories'] = '';
+                        $this->drawDepartHeader($x, $w, $contBlk);
+                    }
+                    if ($hasRegular) $this->drawTableHeader($x, $w);
+                }
+                $this->drawSectionBanner($x, $w, $secIt);
+                continue;
+            }
+
             $rowH = $this->measureTableSlot($wMain, $slot);
             if ($allowPageBreak && ($this->pdf->GetY() + $rowH > $this->bottomY)) {
                 $this->addNewPage($reuseNextPage);
@@ -637,10 +797,11 @@ class ProgrammePdfRenderer {
             } elseif ($isParallel && !$this->isBw) {
                 $this->setFillHex('#f8fafc');
                 $this->pdf->Rect($x, $y, $w, $rowH, 'F');
-            } elseif ($idx % 2 === 1) {
+            } elseif ($rowVisualIdx % 2 === 1) {
                 $this->setFillHex('#fafcff');
                 $this->pdf->Rect($x, $y, $w, $rowH, 'F');
             }
+            $rowVisualIdx++;
 
             // Barre verticale discrète sur le bord gauche pour les créneaux en parallèle
             if ($isParallel) {
@@ -742,7 +903,12 @@ class ProgrammePdfRenderer {
         $slots    = pp_group_simultaneous_items($blk['items']);
 
         $headH = $this->measureDepartHeader($w, $blk);
-        $firstH = !empty($slots) ? $this->measureTimelineSlot($cardW, $slots[0]) : 8;
+        $firstH = 8;
+        if (!empty($slots)) {
+            $firstH = !empty($slots[0]['is_section'])
+                ? $this->measureSectionBanner($w, $slots[0]['items'][0])
+                : $this->measureTimelineSlot($cardW, $slots[0]);
+        }
         if ($allowPageBreak) {
             $fullBlkH = $this->estimateBlockHeight($w, $blk);
             $availNow = $this->bottomY - $this->pdf->GetY();
@@ -760,6 +926,22 @@ class ProgrammePdfRenderer {
 
         $count = count($slots);
         foreach ($slots as $idx => $slot) {
+            if (!empty($slot['is_section'])) {
+                $secIt = $slot['items'][0];
+                $secH = $this->measureSectionBanner($w, $secIt);
+                if ($allowPageBreak && ($this->pdf->GetY() + $secH > $this->bottomY)) {
+                    $this->addNewPage($reuseNextPage);
+                    if ($blk['name'] !== '') {
+                        $contBlk = $blk;
+                        $contBlk['name'] = $blk['name'] . ' (suite)';
+                        $contBlk['categories'] = '';
+                        $this->drawDepartHeader($x, $w, $contBlk);
+                    }
+                }
+                $this->drawSectionBanner($x, $w, $secIt);
+                continue;
+            }
+
             $cardH = $this->measureTimelineSlot($cardW, $slot);
             if ($allowPageBreak && ($this->pdf->GetY() + $cardH > $this->bottomY)) {
                 $this->addNewPage($reuseNextPage);
@@ -777,11 +959,13 @@ class ProgrammePdfRenderer {
             $firstType = $this->typeColors($items[0]['type']);
             $dotY = $y + min(3.8, $cardH / 2);
 
-            // Ligne verticale de la frise
+            // Ligne verticale de la frise (s'interrompt proprement avant/après un bloc Titre/Section)
+            $prevIsSection = ($idx === 0) || !empty($slots[$idx - 1]['is_section']);
+            $nextIsSection = ($idx === $count - 1) || !empty($slots[$idx + 1]['is_section']);
             $this->setDrawHex($this->theme['border']);
             $this->pdf->SetLineWidth(0.45);
-            $lineTop = ($idx === 0) ? $dotY : $y - $gapY;
-            $lineBot = ($idx === $count - 1) ? $dotY : $y + $cardH + $gapY;
+            $lineTop = $prevIsSection ? $dotY : $y - $gapY;
+            $lineBot = $nextIsSection ? $dotY : $y + $cardH + $gapY;
             if ($lineBot > $lineTop) {
                 $this->pdf->Line($axisX, $lineTop, $axisX, $lineBot);
             }
@@ -915,20 +1099,62 @@ class ProgrammePdfRenderer {
         $headH = $this->measureDepartHeader($w, $blk);
         $firstRowH = 26;
         if (!empty($slots)) {
-            $firstChunk = array_slice($slots, 0, $perRow);
-            $maxC = 18;
-            foreach ($firstChunk as $sl) {
-                $maxC = max($maxC, $this->measureHorizSlot($cardW, $sl));
+            if (!empty($slots[0]['is_section'])) {
+                $firstRowH = $this->measureSectionBanner($w, $slots[0]['items'][0]) + 4;
+            } else {
+                $firstChunk = array();
+                foreach ($slots as $sl) {
+                    if (!empty($sl['is_section']) || count($firstChunk) >= $perRow) break;
+                    $firstChunk[] = $sl;
+                }
+                $maxC = 18;
+                foreach ($firstChunk as $sl) {
+                    $maxC = max($maxC, $this->measureHorizSlot($cardW, $sl));
+                }
+                $firstRowH = 5.5 + $maxC + 2;
             }
-            $firstRowH = 5.5 + $maxC + 2;
         }
         $this->ensureSpace($headH + $firstRowH);
         $this->drawDepartHeader($x0, $w, $blk);
 
         if (empty($slots)) return;
 
-        $chunks = array_chunk($slots, $perRow);
-        foreach ($chunks as $cIdx => $rowSlots) {
+        // Découper en séquences : soit un bloc section pleine largeur, soit des rangées de cartes
+        $segments = array();
+        $curCards = array();
+        foreach ($slots as $sl) {
+            if (!empty($sl['is_section'])) {
+                if (!empty($curCards)) {
+                    $segments[] = array('kind' => 'cards', 'slots' => $curCards);
+                    $curCards = array();
+                }
+                $segments[] = array('kind' => 'section', 'item' => $sl['items'][0]);
+            } else {
+                $curCards[] = $sl;
+            }
+        }
+        if (!empty($curCards)) {
+            $segments[] = array('kind' => 'cards', 'slots' => $curCards);
+        }
+
+        foreach ($segments as $seg) {
+            if ($seg['kind'] === 'section') {
+                $secH = $this->measureSectionBanner($w, $seg['item']);
+                if ($this->pdf->GetY() + $secH > $this->bottomY) {
+                    $this->addNewPage();
+                    if ($blk['name'] !== '') {
+                        $contBlk = $blk;
+                        $contBlk['name'] = $blk['name'] . ' (suite)';
+                        $contBlk['categories'] = '';
+                        $this->drawDepartHeader($x0, $w, $contBlk);
+                    }
+                }
+                $this->drawSectionBanner($x0, $w, $seg['item']);
+                continue;
+            }
+
+            $chunks = array_chunk($seg['slots'], $perRow);
+            foreach ($chunks as $cIdx => $rowSlots) {
             $rowCardH = 18;
             foreach ($rowSlots as $sl) {
                 $rowCardH = max($rowCardH, $this->measureHorizSlot($cardW, $sl));
@@ -1071,6 +1297,7 @@ class ProgrammePdfRenderer {
             }
 
             $this->pdf->SetY($cardY + $rowCardH + ($this->isCompact ? 2.5 : 4.0));
+            }
         }
     }
 
@@ -1086,13 +1313,17 @@ class ProgrammePdfRenderer {
             $cardW = $w - ($timeColW + 8.0);
             $gapY = $this->isCompact ? 1.4 : 2.2;
             foreach ($slots as $sl) {
-                $h += $this->measureTimelineSlot($cardW, $sl) + $gapY;
+                $h += !empty($sl['is_section'])
+                    ? $this->measureSectionBanner($w, $sl['items'][0])
+                    : ($this->measureTimelineSlot($cardW, $sl) + $gapY);
             }
         } else {
             list($wTime, $wDur, $wMain) = $this->tableColWidths($w);
             $h += ($this->isCompact ? 4.6 : 5.6);
             foreach ($slots as $sl) {
-                $h += $this->measureTableSlot($wMain, $sl);
+                $h += !empty($sl['is_section'])
+                    ? $this->measureSectionBanner($w, $sl['items'][0])
+                    : $this->measureTableSlot($wMain, $sl);
             }
         }
         return $h;
@@ -1223,6 +1454,7 @@ class ProgrammePdfRenderer {
 $docTitle = $settings['doc_title'] !== '' ? $settings['doc_title'] : 'PROGRAMME';
 $pdf = new ProgrammeOrisPDF('C08', $docTitle);
 $pdf->EvPhase = $settings['doc_phase'];
+$pdf->programmeFooterNote = $settings['footer_note'];
 
 // Si le périmètre cible un seul jour ou un seul départ, l'indiquer proprement dans l'en-tête officiel
 if ($settings['scope'] === 'day' && count($sections) === 1) {

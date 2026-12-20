@@ -181,9 +181,9 @@ include('Common/Templates/head.php');
                         <input type="text" id="optDocPhase" class="pp-input" placeholder="Programme">
                     </div>
 
-                    <!-- Note de bas de programme -->
+                    <!-- Note de bas de page -->
                     <div class="pp-field pp-field-full">
-                        <label for="optFooterNote">Note en fin de programme (optionnel)</label>
+                        <label for="optFooterNote">Note en bas de chaque page (optionnel)</label>
                         <input type="text" id="optFooterNote" class="pp-input" placeholder="Horaires indicatifs...">
                     </div>
                 </div>

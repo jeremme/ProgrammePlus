@@ -23,13 +23,14 @@ function pp_url($file = '') {
  */
 function pp_item_types() {
     return array(
-        'greffe' => array('label' => 'Greffe / Accueil', 'short' => 'Greffe', 'color' => '#0284c7', 'bg' => '#e0f2fe'),
-        'warmup' => array('label' => 'Échauffement / Essais', 'short' => 'Essais', 'color' => '#d97706', 'bg' => '#fef3c7'),
-        'qualif' => array('label' => 'Qualifications', 'short' => 'Qualifs', 'color' => '#1d4ed8', 'bg' => '#dbeafe'),
-        'duel'   => array('label' => 'Duels / Finales', 'short' => 'Duels', 'color' => '#7c3aed', 'bg' => '#ede9fe'),
-        'podium' => array('label' => 'Podium / Récompenses', 'short' => 'Podium', 'color' => '#b45309', 'bg' => '#fef9c3'),
-        'pause'  => array('label' => 'Pause / Buvette', 'short' => 'Pause', 'color' => '#059669', 'bg' => '#d1fae5'),
-        'info'   => array('label' => 'Information / Divers', 'short' => 'Info', 'color' => '#475569', 'bg' => '#f1f5f9'),
+        'greffe'  => array('label' => 'Greffe / Accueil', 'short' => 'Greffe', 'color' => '#0284c7', 'bg' => '#e0f2fe'),
+        'warmup'  => array('label' => 'Échauffement / Essais', 'short' => 'Essais', 'color' => '#d97706', 'bg' => '#fef3c7'),
+        'qualif'  => array('label' => 'Qualifications', 'short' => 'Qualifs', 'color' => '#1d4ed8', 'bg' => '#dbeafe'),
+        'duel'    => array('label' => 'Duels / Finales', 'short' => 'Duels', 'color' => '#7c3aed', 'bg' => '#ede9fe'),
+        'podium'  => array('label' => 'Podium / Récompenses', 'short' => 'Podium', 'color' => '#b45309', 'bg' => '#fef9c3'),
+        'pause'   => array('label' => 'Pause / Buvette', 'short' => 'Pause', 'color' => '#059669', 'bg' => '#d1fae5'),
+        'info'    => array('label' => 'Information / Divers', 'short' => 'Info', 'color' => '#475569', 'bg' => '#f1f5f9'),
+        'section' => array('label' => 'Titre / Bloc texte', 'short' => 'Titre', 'color' => '#1e293b', 'bg' => '#e2e8f0'),
     );
 }
 
@@ -263,23 +264,26 @@ function pp_normalize_data($raw, $tourId = 0) {
                             if (!is_array($it)) continue;
                             $type = (string)($it['type'] ?? 'info');
                             if (!isset($validTypes[$type])) $type = 'info';
-                            $start = trim((string)($it['time_start'] ?? ''));
-                            $dur   = max(0, (int)($it['duration'] ?? 0));
-                            $end   = trim((string)($it['time_end'] ?? ''));
+                            $hLevel = isset($it['heading_level']) ? (int)$it['heading_level'] : 2;
+                            if (!in_array($hLevel, array(1, 2, 3), true)) $hLevel = 2;
+                            $start = ($type === 'section') ? '' : trim((string)($it['time_start'] ?? ''));
+                            $dur   = ($type === 'section') ? 0 : max(0, (int)($it['duration'] ?? 0));
+                            $end   = ($type === 'section') ? '' : trim((string)($it['time_end'] ?? ''));
                             if ($end === '' && $start !== '' && $dur > 0) {
                                 $end = pp_add_minutes($start, $dur);
                             }
                             $items[] = array(
-                                'id'         => !empty($it['id']) ? (string)$it['id'] : pp_uid('it'),
-                                'time_start' => $start,
-                                'time_end'   => $end,
-                                'duration'   => $dur,
-                                'type'       => $type,
-                                'title'      => trim((string)($it['title'] ?? '')),
-                                'subtitle'   => trim((string)($it['subtitle'] ?? '')),
-                                'categories' => trim((string)($it['categories'] ?? '')),
-                                'note'       => trim((string)($it['note'] ?? '')),
-                                'highlight'  => !empty($it['highlight']),
+                                'id'            => !empty($it['id']) ? (string)$it['id'] : pp_uid('it'),
+                                'time_start'    => $start,
+                                'time_end'      => $end,
+                                'duration'      => $dur,
+                                'type'          => $type,
+                                'heading_level' => $hLevel,
+                                'title'         => trim((string)($it['title'] ?? '')),
+                                'subtitle'      => trim((string)($it['subtitle'] ?? '')),
+                                'categories'    => ($type === 'section') ? '' : trim((string)($it['categories'] ?? '')),
+                                'note'          => ($type === 'section') ? '' : trim((string)($it['note'] ?? '')),
+                                'highlight'     => !empty($it['highlight']),
                             );
                         }
                     }
@@ -517,6 +521,113 @@ function pp_extract_depart_number($str) {
 }
 
 /**
+ * Parse une chaîne de cibles Ianseo ("0001,0002,0003" ou "1-4, 7-8" ou "17-24")
+ * en tableau trié d'entiers uniques positifs.
+ */
+function pp_parse_target_numbers($raw) {
+    $nums = array();
+    $str = trim((string)$raw);
+    if ($str === '') return $nums;
+    $parts = preg_split('/[,;]+/', $str);
+    foreach ($parts as $part) {
+        $part = trim($part);
+        if ($part === '') continue;
+        if (preg_match('/^0*(\d+)\s*[-–à]+\s*0*(\d+)$/u', $part, $m)) {
+            $a = (int)$m[1];
+            $b = (int)$m[2];
+            if ($a > $b) { $tmp = $a; $a = $b; $b = $tmp; }
+            if ($a > 0 && ($b - $a) <= 500) {
+                for ($i = $a; $i <= $b; $i++) {
+                    $nums[$i] = $i;
+                }
+            }
+        } elseif (preg_match('/^0*(\d+)/', $part, $m)) {
+            $n = (int)$m[1];
+            if ($n > 0) $nums[$n] = $n;
+        }
+    }
+    ksort($nums);
+    return array_values($nums);
+}
+
+/**
+ * Formate une liste d'entiers de cibles en français lisible :
+ *  - [9]             -> "cible 9"
+ *  - [1,2,3,4]       -> "cibles 1 à 4"
+ *  - [1,2,7,8]       -> "cibles 1 à 2, 7 à 8"
+ *  - [1,5]           -> "cibles 1, 5"
+ */
+function pp_format_target_range_fr(array $nums) {
+    $clean = array();
+    foreach ($nums as $n) {
+        $v = (int)$n;
+        if ($v > 0) $clean[$v] = $v;
+    }
+    if (empty($clean)) return '';
+    ksort($clean);
+    $vals = array_values($clean);
+    if (count($vals) === 1) {
+        return 'cible ' . $vals[0];
+    }
+
+    $ranges = array();
+    $start = $vals[0];
+    $prev  = $vals[0];
+    for ($i = 1, $c = count($vals); $i < $c; $i++) {
+        if ($vals[$i] === $prev + 1) {
+            $prev = $vals[$i];
+        } else {
+            $ranges[] = ($start === $prev) ? (string)$start : ($start . ' à ' . $prev);
+            $start = $vals[$i];
+            $prev  = $vals[$i];
+        }
+    }
+    $ranges[] = ($start === $prev) ? (string)$start : ($start . ' à ' . $prev);
+    return 'cibles ' . implode(', ', $ranges);
+}
+
+/**
+ * Formate un tableau associatif [code_epreuve => [int targets...]] en :
+ * "SFBB (cibles 1 à 4), SHBB (cibles 5 à 8), S3HCO (cibles 9 à 12)"
+ * trié par numéro de première cible croissant.
+ */
+function pp_format_events_with_targets(array $evTargetsMap) {
+    $entries = array();
+    foreach ($evTargetsMap as $ev => $nums) {
+        $evStr = trim((string)$ev);
+        $clean = array();
+        foreach ((array)$nums as $n) {
+            $v = (int)$n;
+            if ($v > 0) $clean[$v] = $v;
+        }
+        ksort($clean);
+        $vals = array_values($clean);
+        $entries[] = array(
+            'ev'      => $evStr,
+            'nums'    => $vals,
+            'min_tgt' => !empty($vals) ? $vals[0] : 999999,
+        );
+    }
+    usort($entries, function($a, $b) {
+        if ($a['min_tgt'] !== $b['min_tgt']) return $a['min_tgt'] <=> $b['min_tgt'];
+        return strcmp($a['ev'], $b['ev']);
+    });
+
+    $out = array();
+    foreach ($entries as $e) {
+        $rangeTxt = pp_format_target_range_fr($e['nums']);
+        if ($e['ev'] !== '' && $rangeTxt !== '') {
+            $out[] = $e['ev'] . ' (' . $rangeTxt . ')';
+        } elseif ($e['ev'] !== '') {
+            $out[] = $e['ev'];
+        } elseif ($rangeTxt !== '') {
+            $out[] = $rangeTxt;
+        }
+    }
+    return implode(', ', $out);
+}
+
+/**
  * Importe le programme natif Ianseo (Scheduler + DistanceInformation + FinSchedule + FinWarmup)
  * dans la structure propre ProgrammePlus.
  *
@@ -572,6 +683,63 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
         $k = $res->EvCode;
         if (!isset($eventToSession[$k])) {
             $eventToSession[$k] = (int)$res->QuSession;
+        }
+    }
+
+    // Map EvCode -> racine (EvCodeParent) & libellé -> EvCode (pour résoudre les cibles des duels)
+    $evParentDirect = array();
+    $evNameToCode   = array();
+    $qev = safe_r_sql("SELECT EvCode, EvTeamEvent, EvCodeParent, EvEventName FROM Events WHERE EvTournament = {$tourId}");
+    while ($rev = safe_fetch($qev)) {
+        $tk = ((int)$rev->EvTeamEvent ? '1' : '0') . '|' . trim((string)$rev->EvCode);
+        $evParentDirect[$tk] = trim((string)$rev->EvCodeParent);
+        if (trim((string)$rev->EvEventName) !== '') {
+            $evNameToCode[((int)$rev->EvTeamEvent ? '1' : '0') . '|' . trim((string)$rev->EvEventName)] = trim((string)$rev->EvCode);
+        }
+    }
+    $resolveRootEvent = function($teamInt, $evCode) use ($evParentDirect) {
+        $cur = trim((string)$evCode);
+        $guard = 0;
+        while ($guard++ < 10) {
+            $k = ($teamInt ? '1' : '0') . '|' . $cur;
+            if (!empty($evParentDirect[$k]) && $evParentDirect[$k] !== $cur) {
+                $cur = $evParentDirect[$k];
+            } else {
+                break;
+            }
+        }
+        return $cur;
+    };
+
+    // Préchargement des cibles des finales (Final/Individual/ManTarget.php & Final/Team/ManTarget.php -> FinSchedule.FsTarget)
+    $finTargetsByPhase    = array(); // "date|time|team|ev|phase" => [nums]
+    $finTargetsBySlot     = array(); // "date|time|team|ev" => [nums]
+    $finTargetsBySlotRoot = array(); // "date|time|team|rootEv" => [nums]
+    $qft = safe_r_sql("SELECT fs.FsScheduledDate, fs.FsScheduledTime, fs.FsTeamEvent, fs.FsEvent, g.GrPhase, fs.FsTarget
+        FROM FinSchedule fs
+        INNER JOIN Grids g ON g.GrMatchNo = fs.FsMatchNo
+        WHERE fs.FsTournament = {$tourId}
+          AND fs.FsScheduledDate > '0000-00-00'
+          AND fs.FsScheduledTime > '00:00:00'
+          AND TRIM(fs.FsTarget) != ''");
+    while ($rft = safe_fetch($qft)) {
+        $dStr = (string)$rft->FsScheduledDate;
+        $tStr = substr((string)$rft->FsScheduledTime, 0, 5);
+        $tm   = (int)$rft->FsTeamEvent ? 1 : 0;
+        $ev   = trim((string)$rft->FsEvent);
+        $ph   = (int)$rft->GrPhase;
+        $nums = pp_parse_target_numbers($rft->FsTarget);
+        if (empty($nums)) continue;
+
+        $kPhase = $dStr . '|' . $tStr . '|' . $tm . '|' . $ev . '|' . $ph;
+        $kSlot  = $dStr . '|' . $tStr . '|' . $tm . '|' . $ev;
+        $rootEv = $resolveRootEvent($tm, $ev);
+        $kRoot  = $dStr . '|' . $tStr . '|' . $tm . '|' . $rootEv;
+
+        foreach ($nums as $n) {
+            $finTargetsByPhase[$kPhase][$n]    = $n;
+            $finTargetsBySlot[$kSlot][$n]      = $n;
+            $finTargetsBySlotRoot[$kRoot][$n]  = $n;
         }
     }
 
@@ -772,13 +940,28 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
                         'all'      => array(),
                     );
                 }
+                $rawCodes = array();
+                if (!empty($it->Event)) {
+                    foreach (explode("','", trim((string)$it->Event, "' ")) as $c) {
+                        $c = trim($c, "' ");
+                        if ($c !== '') $rawCodes[] = $c;
+                    }
+                }
+                if (empty($rawCodes)) {
+                    foreach (array_filter(array_map('trim', explode(',', (string)$it->Events))) as $c) {
+                        $nk = ($isTeam ? '1' : '0') . '|' . $c;
+                        $rawCodes[] = isset($evNameToCode[$nk]) ? $evNameToCode[$nk] : $c;
+                    }
+                }
                 $rowInfo = array(
-                    'phase_raw' => trim((string)$it->Text),
-                    'phase_fr'  => pp_translate_phase_fr($it->Text, $isTeam),
-                    'events'    => trim((string)$it->Events),
-                    'comments'  => trim((string)$it->Comments),
-                    'secondary' => $isSecondary,
-                    'order'     => (float)$it->Order,
+                    'phase_raw'  => trim((string)$it->Text),
+                    'phase_fr'   => pp_translate_phase_fr($it->Text, $isTeam),
+                    'phase_num'  => (int)$it->Session,
+                    'events'     => trim((string)$it->Events),
+                    'event_codes'=> array_values(array_unique($rawCodes)),
+                    'comments'   => trim((string)$it->Comments),
+                    'secondary'  => $isSecondary,
+                    'order'      => (float)$it->Order,
                 );
                 $duelBuckets[$bucketKey]['all'][] = $rowInfo;
                 if ($isSecondary) {
@@ -913,14 +1096,26 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
             }
         }
 
-        // Insérer les duels selon le mode choisi
+        // Insérer les duels selon le mode choisi (avec cibles issues de Final/Individual/ManTarget.php)
         foreach ($duelBuckets as $bucket) {
             list($dIdx, $pIdx) = $ensureDepart($date, $bucket['depKey'], $bucket['depName'], $bucket['depSes']);
             $timeEnd = $bucket['duration'] > 0 ? pp_add_minutes($bucket['time'], $bucket['duration']) : '';
+            $tmInt = $bucket['isTeam'] ? 1 : 0;
 
             if ($duelMode === 'detailed') {
-                // Une ligne par phase/match
+                // Une ligne par phase/match avec cibles exactes de cette phase
                 foreach ($bucket['all'] as $row) {
+                    $evMap = array();
+                    foreach ($row['event_codes'] as $evCode) {
+                        $kPh = $date . '|' . $bucket['time'] . '|' . $tmInt . '|' . $evCode . '|' . $row['phase_num'];
+                        $kSl = $date . '|' . $bucket['time'] . '|' . $tmInt . '|' . $evCode;
+                        $nums = isset($finTargetsByPhase[$kPh])
+                            ? array_values($finTargetsByPhase[$kPh])
+                            : (isset($finTargetsBySlot[$kSl]) ? array_values($finTargetsBySlot[$kSl]) : array());
+                        $evMap[$evCode] = $nums;
+                    }
+                    $catStr = !empty($evMap) ? pp_format_events_with_targets($evMap) : $row['events'];
+
                     $daysOut[$dIdx]['departs'][$pIdx]['items'][] = array(
                         'id'         => pp_uid('it'),
                         'time_start' => $bucket['time'],
@@ -929,22 +1124,25 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
                         'type'       => $bucket['warmup'] ? 'warmup' : 'duel',
                         'title'      => $row['phase_fr'],
                         'subtitle'   => $row['comments'],
-                        'categories' => $row['events'],
+                        'categories' => $catStr,
                         'note'       => '',
                         'highlight'  => (!$row['secondary'] && (stripos($row['phase_fr'], 'Finale Or') !== false || stripos($row['phase_fr'], 'Finale Bronze') !== false)),
                     );
                 }
             } elseif ($duelMode === 'main_only') {
-                // Uniquement les phases principales (regroupement Bronze + Or si même horaire)
+                // Uniquement les phases principales (regroupement Bronze + Or si même horaire) + cibles principales uniquement
                 $mains = $bucket['main'];
                 if (empty($mains)) continue;
 
                 $phases = array();
-                $cats   = array();
+                $evMap  = array();
                 foreach ($mains as $m) {
                     $phases[] = $m['phase_fr'];
-                    foreach (array_filter(array_map('trim', explode(',', $m['events']))) as $ev) {
-                        $cats[$ev] = true;
+                    foreach ($m['event_codes'] as $evCode) {
+                        $kSl = $date . '|' . $bucket['time'] . '|' . $tmInt . '|' . $evCode;
+                        $nums = isset($finTargetsBySlot[$kSl]) ? array_values($finTargetsBySlot[$kSl]) : array();
+                        if (!isset($evMap[$evCode])) $evMap[$evCode] = array();
+                        $evMap[$evCode] = array_merge($evMap[$evCode], $nums);
                     }
                 }
                 $phases = array_values(array_unique($phases));
@@ -958,21 +1156,28 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
                     'type'       => $bucket['warmup'] ? 'warmup' : 'duel',
                     'title'      => $title,
                     'subtitle'   => '',
-                    'categories' => implode(', ', array_keys($cats)),
+                    'categories' => pp_format_events_with_targets($evMap),
                     'note'       => '',
                     'highlight'  => (stripos($title, 'Finale') !== false && stripos($title, '1/') === false),
                 );
             } else {
-                // Mode 'simplified' (recommandé) : fusionne phases principales du même créneau + mention propre des matchs de classement
+                // Mode 'simplified' (recommandé) : fusionne phases principales + cibles globales (principales + matchs de classement)
                 $mains = $bucket['main'];
                 $ranks = $bucket['ranking'];
 
                 $phases = array();
-                $cats   = array();
+                $evMap  = array();
                 foreach ($mains as $m) {
                     $phases[] = $m['phase_fr'];
-                    foreach (array_filter(array_map('trim', explode(',', $m['events']))) as $ev) {
-                        $cats[$ev] = true;
+                    foreach ($m['event_codes'] as $evCode) {
+                        $rootEv = $resolveRootEvent($tmInt, $evCode);
+                        $kRoot = $date . '|' . $bucket['time'] . '|' . $tmInt . '|' . $rootEv;
+                        $kSl   = $date . '|' . $bucket['time'] . '|' . $tmInt . '|' . $evCode;
+                        $nums  = isset($finTargetsBySlotRoot[$kRoot])
+                            ? array_values($finTargetsBySlotRoot[$kRoot])
+                            : (isset($finTargetsBySlot[$kSl]) ? array_values($finTargetsBySlot[$kSl]) : array());
+                        if (!isset($evMap[$rootEv])) $evMap[$rootEv] = array();
+                        $evMap[$rootEv] = array_merge($evMap[$rootEv], $nums);
                     }
                 }
                 $phases = array_values(array_unique($phases));
@@ -983,8 +1188,11 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
                     foreach ($ranks as $rk) {
                         $rankLabels[] = $rk['phase_raw'];
                         if (empty($mains)) {
-                            foreach (array_filter(array_map('trim', explode(',', $rk['events']))) as $ev) {
-                                $cats[$ev] = true;
+                            foreach ($rk['event_codes'] as $evCode) {
+                                $kSl = $date . '|' . $bucket['time'] . '|' . $tmInt . '|' . $evCode;
+                                $nums = isset($finTargetsBySlot[$kSl]) ? array_values($finTargetsBySlot[$kSl]) : array();
+                                if (!isset($evMap[$evCode])) $evMap[$evCode] = array();
+                                $evMap[$evCode] = array_merge($evMap[$evCode], $nums);
                             }
                         }
                     }
@@ -1008,7 +1216,7 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
                     'type'       => $bucket['warmup'] ? 'warmup' : 'duel',
                     'title'      => $title,
                     'subtitle'   => $subNote,
-                    'categories' => implode(', ', array_keys($cats)),
+                    'categories' => pp_format_events_with_targets($evMap),
                     'note'       => '',
                     'highlight'  => (stripos($title, 'Finale') !== false && stripos($title, '1/') === false),
                 );
@@ -1117,30 +1325,15 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
             list($dIdx, $pIdx) = $ensureDepart($b['date'], $b['depKey'], $b['depName'], $b['depSes']);
             $touchedDays[$dIdx] = true;
 
-            // Trier les catégories par numéro de cible croissant (ex. 1-4, 5-8, 9-12, 13-16)
-            usort($b['rows'], function($a, $b) {
-                if ($a['sort_num'] !== $b['sort_num']) return $a['sort_num'] <=> $b['sort_num'];
-                return strcmp($a['event'], $b['event']);
-            });
-
-            $events = array();
-            $targetParts = array();
-            $distinctTargets = array();
+            // Regrouper au même format "SFBB (cibles 1 à 4), SHBB (cibles 5 à 8)..." dans le champ categories
+            $evMap = array();
             foreach ($b['rows'] as $r) {
-                if ($r['event'] !== '') $events[$r['event']] = true;
-                if ($r['targets'] !== '') {
-                    $distinctTargets[$r['targets']] = true;
-                    $targetParts[] = ($r['event'] !== '' ? $r['event'] . ' (' . $r['targets'] . ')' : $r['targets']);
-                }
+                $evKey = $r['event'];
+                $nums  = pp_parse_target_numbers($r['targets']);
+                if (!isset($evMap[$evKey])) $evMap[$evKey] = array();
+                $evMap[$evKey] = array_merge($evMap[$evKey], $nums);
             }
-
-            $evList = array_keys($events);
-            $note = '';
-            if (count($targetParts) === 1 && count($evList) <= 1) {
-                $note = 'Cibles : ' . array_key_first($distinctTargets);
-            } elseif (!empty($targetParts)) {
-                $note = 'Cibles : ' . implode(', ', $targetParts);
-            }
+            $catsFormatted = pp_format_events_with_targets($evMap);
 
             $optTexts = array_keys($b['opts']);
             $title = $b['isTeam'] ? 'Échauffement duels (Équipes)' : 'Échauffement duels';
@@ -1154,8 +1347,8 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
                 'type'       => 'warmup',
                 'title'      => $title,
                 'subtitle'   => $subtitle,
-                'categories' => implode(', ', $evList),
-                'note'       => $note,
+                'categories' => $catsFormatted,
+                'note'       => '',
                 'highlight'  => false,
             );
         }
@@ -1182,7 +1375,7 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
 }
 
 /**
- * Trie les étapes par heure de début, puis par ordre logique de type à heure égale.
+ * Trie les étapes horodatées par heure de début tout en préservant l'emplacement des blocs Titre/Texte (section).
  */
 function pp_sort_items(array &$items) {
     $typeOrder = array(
@@ -1194,7 +1387,16 @@ function pp_sort_items(array &$items) {
         'info'   => 6,
         'podium' => 7,
     );
-    usort($items, function($a, $b) use ($typeOrder) {
+    $sectionsAt = array();
+    $regular = array();
+    foreach ($items as $idx => $it) {
+        if (($it['type'] ?? '') === 'section') {
+            $sectionsAt[$idx] = $it;
+        } else {
+            $regular[] = $it;
+        }
+    }
+    usort($regular, function($a, $b) use ($typeOrder) {
         $ta = pp_time_to_min($a['time_start'] ?? '');
         $tb = pp_time_to_min($b['time_start'] ?? '');
         if ($ta !== $tb) {
@@ -1206,21 +1408,51 @@ function pp_sort_items(array &$items) {
         $ob = $typeOrder[$b['type'] ?? 'info'] ?? 9;
         return $oa <=> $ob;
     });
+
+    $out = array();
+    $regIdx = 0;
+    $total = count($items);
+    for ($i = 0; $i < $total; $i++) {
+        if (isset($sectionsAt[$i])) {
+            $out[] = $sectionsAt[$i];
+        } else {
+            $out[] = $regular[$regIdx++];
+        }
+    }
+    $items = $out;
 }
 
 /**
  * Regroupe les étapes consécutives qui partagent exactement le même créneau horaire
  * (time_start non vide + même time_end) afin de mettre clairement en évidence les activités en parallèle.
+ * Les blocs Titre/Texte (type='section') restent toujours autonomes pleine largeur.
  */
 function pp_group_simultaneous_items(array $items) {
     $slots = array();
     foreach ($items as $it) {
+        if (($it['type'] ?? '') === 'section') {
+            $t = trim((string)($it['title'] ?? ''));
+            $d = trim((string)($it['subtitle'] ?? ''));
+            if ($t === '' && $d === '') {
+                continue; // Titre et description tous deux vides -> ne rien afficher
+            }
+            $slots[] = array(
+                'is_section' => true,
+                'time_start' => '',
+                'time_end'   => '',
+                'duration'   => 0,
+                'items'      => array($it),
+            );
+            continue;
+        }
+
         $s = trim((string)($it['time_start'] ?? ''));
         $e = trim((string)($it['time_end'] ?? ''));
         $dur = (int)($it['duration'] ?? 0);
         $lastIdx = count($slots) - 1;
         if (
             $lastIdx >= 0
+            && empty($slots[$lastIdx]['is_section'])
             && $s !== ''
             && $slots[$lastIdx]['time_start'] === $s
             && $slots[$lastIdx]['time_end'] === $e
@@ -1231,6 +1463,7 @@ function pp_group_simultaneous_items(array $items) {
             }
         } else {
             $slots[] = array(
+                'is_section' => false,
                 'time_start' => $s,
                 'time_end'   => $e,
                 'duration'   => $dur,

@@ -126,10 +126,14 @@
                         html += '<div class="pp-empty-hint">Aucune étape. Utilisez les boutons ci-dessous pour ajouter une étape.</div>';
                     } else {
                         dep.items.forEach(function (it, iIdx) {
+                            if (it.type === 'section') {
+                                html += renderItemHtml(dIdx, pIdx, iIdx, it, false, false);
+                                return;
+                            }
                             const prev = iIdx > 0 ? dep.items[iIdx - 1] : null;
                             const next = iIdx < dep.items.length - 1 ? dep.items[iIdx + 1] : null;
-                            const samePrev = !!(prev && it.time_start && prev.time_start === it.time_start && (prev.time_end || '') === (it.time_end || ''));
-                            const sameNext = !!(next && it.time_start && next.time_start === it.time_start && (next.time_end || '') === (it.time_end || ''));
+                            const samePrev = !!(prev && prev.type !== 'section' && it.time_start && prev.time_start === it.time_start && (prev.time_end || '') === (it.time_end || ''));
+                            const sameNext = !!(next && next.type !== 'section' && it.time_start && next.time_start === it.time_start && (next.time_end || '') === (it.time_end || ''));
                             html += renderItemHtml(dIdx, pIdx, iIdx, it, samePrev || sameNext, samePrev);
                         });
                     }
@@ -144,6 +148,7 @@
                     html += '    <button type="button" class="pp-qbtn js-add-item" data-type="podium">+ Podium</button>';
                     html += '    <button type="button" class="pp-qbtn js-add-item" data-type="pause">+ Pause / Buvette</button>';
                     html += '    <button type="button" class="pp-qbtn js-add-item" data-type="info">+ Note libre</button>';
+                    html += '    <button type="button" class="pp-qbtn pp-qbtn-sec js-add-item" data-type="section">+ Titre / Bloc texte</button>';
                     html += '  </div>';
                     html += '</div>';
                 });
@@ -159,8 +164,37 @@
     }
 
     function renderItemHtml(dIdx, pIdx, iIdx, it, isParallel, isParallelCont) {
+        if (it.type === 'section') {
+            const lv = parseInt(it.heading_level, 10) || 2;
+            let html = '';
+            html += '<div class="pp-item-row pp-item-section pp-sec-lv' + lv + (it.highlight ? ' is-highlight' : '') + '" draggable="true" data-day-idx="' + dIdx + '" data-dep-idx="' + pIdx + '" data-item-idx="' + iIdx + '">';
+            html += '  <div class="pp-drag-handle" title="Glisser-déposer pour déplacer ce bloc entre les lignes">⋮⋮</div>';
+            html += '  <div class="pp-item-fields">';
+            html += '    <div class="pp-sec-top">';
+            html += '      <span class="pp-sec-pill">Bloc Titre / Texte</span>';
+            html += '      <select class="pp-select js-it-field" data-field="heading_level" title="Importance visuelle du titre">';
+            html += '        <option value="1"' + (lv === 1 ? ' selected' : '') + '>Importance 1 — Titre principal (grand)</option>';
+            html += '        <option value="2"' + (lv === 2 ? ' selected' : '') + '>Importance 2 — Sous-titre (moyen)</option>';
+            html += '        <option value="3"' + (lv === 3 ? ' selected' : '') + '>Importance 3 — Discret / Encadré note</option>';
+            html += '      </select>';
+            html += '      <input type="text" class="pp-input pp-item-title-input js-it-field" data-field="title" value="' + esc(it.title) + '" placeholder="Titre (optionnel — laisser vide si description seule)">';
+            html += '    </div>';
+            html += '    <div>';
+            html += '      <textarea rows="2" class="pp-textarea js-it-field" data-field="subtitle" placeholder="Description / texte libre (optionnel — laisser vide si titre seul)">' + esc(it.subtitle) + '</textarea>';
+            html += '    </div>';
+            html += '  </div>';
+            html += '  <div class="pp-item-actions">';
+            html += '    <button type="button" class="pp-icon-btn js-hl-item' + (it.highlight ? ' active' : '') + '" title="Mettre ce bloc en valeur (bandeau doré)">★</button>';
+            html += '    <button type="button" class="pp-icon-btn js-dup-item" title="Dupliquer ce bloc">⧉</button>';
+            html += '    <button type="button" class="pp-icon-btn del js-del-item" title="Supprimer ce bloc">✕</button>';
+            html += '  </div>';
+            html += '</div>';
+            return html;
+        }
+
         let typeOpts = '';
         Object.keys(ITEM_TYPES).forEach(function (k) {
+            if (k === 'section') return;
             typeOpts += '<option value="' + esc(k) + '"' + (it.type === k ? ' selected' : '') + '>' + esc(ITEM_TYPES[k].short) + '</option>';
         });
 
@@ -367,9 +401,15 @@
                 const slots = groupSimultaneousItems(blk.items || []);
 
                 if (s.style === 'timeline' && s.orientation === 'L' && s.columns === 1) {
-                    // Timeline horizontale (créneaux parallèles regroupés dans une même carte)
-                    html += '<div class="pp-pv-tl-h">';
+                    // Timeline horizontale (sections pleine largeur + rangées de cartes)
+                    let inCards = false;
                     slots.forEach(function (slot) {
+                        if (slot.is_section) {
+                            if (inCards) { html += '</div>'; inCards = false; }
+                            html += renderPreviewSectionHtml(slot.items[0], theme);
+                            return;
+                        }
+                        if (!inCards) { html += '<div class="pp-pv-tl-h">'; inCards = true; }
                         const isPar = slot.items.length > 1;
                         const firstT = ITEM_TYPES[slot.items[0].type] || ITEM_TYPES.info;
                         const anyHl = slot.items.some(function (x) { return !!x.highlight; });
@@ -391,11 +431,17 @@
                         });
                         html += '</div>';
                     });
-                    html += '</div>';
+                    if (inCards) html += '</div>';
                 } else if (s.style === 'timeline') {
                     // Timeline verticale
-                    html += '<div class="pp-pv-tl-v" style="border-left-color:' + theme.border + '">';
+                    let inTl = false;
                     slots.forEach(function (slot) {
+                        if (slot.is_section) {
+                            if (inTl) { html += '</div>'; inTl = false; }
+                            html += renderPreviewSectionHtml(slot.items[0], theme);
+                            return;
+                        }
+                        if (!inTl) { html += '<div class="pp-pv-tl-v" style="border-left-color:' + theme.border + '">'; inTl = true; }
                         const isPar = slot.items.length > 1;
                         const firstT = ITEM_TYPES[slot.items[0].type] || ITEM_TYPES.info;
                         const anyHl = slot.items.some(function (x) { return !!x.highlight; });
@@ -424,14 +470,19 @@
                         });
                         html += '</div>';
                     });
-                    html += '</div>';
+                    if (inTl) html += '</div>';
                 } else {
-                    // Tableau structuré (créneau horaire unifié pour les activités en parallèle)
+                    // Tableau structuré (créneau horaire unifié + sections pleine largeur)
+                    const colSpan = s.show_duration ? 3 : 2;
                     html += '<table class="pp-pv-table">';
                     html += '<thead><tr><th style="width:86px">Horaire</th>';
                     if (s.show_duration) html += '<th style="width:52px">Durée</th>';
                     html += '<th>Activité &amp; Détails</th></tr></thead><tbody>';
                     slots.forEach(function (slot) {
+                        if (slot.is_section) {
+                            html += '<tr class="is-sec"><td colspan="' + colSpan + '" style="padding:3px 0;border:none">' + renderPreviewSectionHtml(slot.items[0], theme) + '</td></tr>';
+                            return;
+                        }
                         const isPar = slot.items.length > 1;
                         const anyHl = slot.items.some(function (x) { return !!x.highlight; });
                         html += '<tr class="' + (anyHl ? 'is-hl' : '') + (isPar ? ' is-par' : '') + '">';
@@ -474,18 +525,41 @@
         wrap.innerHTML = html;
     }
 
+    function renderPreviewSectionHtml(it, theme) {
+        const title = String(it.title || '').trim();
+        const desc = String(it.subtitle || '').trim();
+        if (!title && !desc) return '';
+        const lv = parseInt(it.heading_level, 10) || 2;
+        const hl = !!it.highlight;
+        const bg = hl ? (lv === 1 ? '#fef3c7' : '#fffbeb') : (lv === 1 ? theme.soft : (lv === 2 ? '#f8fafc' : '#ffffff'));
+        const border = hl ? '#f59e0b' : (lv === 1 ? theme.border : (lv === 2 ? '#cbd5e1' : '#e2e8f0'));
+        const bar = hl ? '#d97706' : (lv === 3 ? '#94a3b8' : theme.primary);
+        const tCol = hl ? '#92400e' : (lv === 3 ? '#334155' : theme.primary);
+        const fs = lv === 1 ? '13px' : (lv === 2 ? '12px' : '11px');
+        let h = '<div class="pp-pv-sec pp-pv-sec-lv' + lv + '" style="background:' + bg + ';border-color:' + border + ';border-left-color:' + bar + '">';
+        if (title) h += '<div class="pp-pv-sec-title" style="color:' + tCol + ';font-size:' + fs + '">' + esc(title) + '</div>';
+        if (desc) h += '<div class="pp-pv-sec-desc' + (lv === 3 ? ' is-italic' : '') + '">' + esc(desc).replace(/\n/g, '<br>') + '</div>';
+        h += '</div>';
+        return h;
+    }
+
     function groupSimultaneousItems(items) {
         const slots = [];
         (items || []).forEach(function (it) {
+            if (it.type === 'section') {
+                if (!String(it.title || '').trim() && !String(it.subtitle || '').trim()) return;
+                slots.push({ is_section: true, time_start: '', time_end: '', duration: 0, items: [it] });
+                return;
+            }
             const s = String(it.time_start || '').trim();
             const e = String(it.time_end || '').trim();
             const dur = parseInt(it.duration, 10) || 0;
             const last = slots.length ? slots[slots.length - 1] : null;
-            if (last && s !== '' && last.time_start === s && last.time_end === e) {
+            if (last && !last.is_section && s !== '' && last.time_start === s && last.time_end === e) {
                 last.items.push(it);
                 if (dur > last.duration) last.duration = dur;
             } else {
-                slots.push({ time_start: s, time_end: e, duration: dur, items: [it] });
+                slots.push({ is_section: false, time_start: s, time_end: e, duration: dur, items: [it] });
             }
         });
         return slots;
@@ -659,6 +733,10 @@
                         const durInp = row.querySelector('[data-field="duration"]');
                         if (durInp) durInp.value = item.duration;
                     }
+                } else if (f === 'heading_level') {
+                    item.heading_level = parseInt(el.value, 10) || 2;
+                    row.classList.remove('pp-sec-lv1', 'pp-sec-lv2', 'pp-sec-lv3');
+                    row.classList.add('pp-sec-lv' + item.heading_level);
                 } else {
                     item[f] = el.value;
                 }
@@ -679,7 +757,15 @@
                 const dIdx = parseInt(row.dataset.dayIdx, 10);
                 const pIdx = parseInt(row.dataset.depIdx, 10);
                 const iIdx = parseInt(row.dataset.itemIdx, 10);
-                state.days[dIdx].departs[pIdx].items[iIdx][el.dataset.field] = el.value;
+                const f = el.dataset.field;
+                if (f === 'heading_level') {
+                    const lv = parseInt(el.value, 10) || 2;
+                    state.days[dIdx].departs[pIdx].items[iIdx].heading_level = lv;
+                    row.classList.remove('pp-sec-lv1', 'pp-sec-lv2', 'pp-sec-lv3');
+                    row.classList.add('pp-sec-lv' + lv);
+                } else {
+                    state.days[dIdx].departs[pIdx].items[iIdx][f] = el.value;
+                }
                 markDirty();
             }
         });
@@ -783,6 +869,25 @@
                 const dIdx = parseInt(card.dataset.dayIdx, 10);
                 const pIdx = parseInt(card.dataset.depIdx, 10);
                 const type = btn.dataset.type || 'info';
+                const items = state.days[dIdx].departs[pIdx].items;
+                if (type === 'section') {
+                    items.push({
+                        id: uid('it'),
+                        time_start: '',
+                        time_end: '',
+                        duration: 0,
+                        type: 'section',
+                        heading_level: 2,
+                        title: '',
+                        subtitle: '',
+                        categories: '',
+                        note: '',
+                        highlight: false
+                    });
+                    renderEditor();
+                    markDirty();
+                    return;
+                }
                 const defaults = {
                     greffe: { title: 'Ouverture du greffe', duration: 0, hl: false },
                     warmup: { title: 'Échauffement / 3 volées d’essais', duration: 30, hl: false },
@@ -793,11 +898,12 @@
                     info:   { title: '', duration: 0, hl: false }
                 };
                 const def = defaults[type] || defaults.info;
-                const items = state.days[dIdx].departs[pIdx].items;
                 let nextStart = '';
-                if (items.length > 0) {
-                    const last = items[items.length - 1];
-                    nextStart = last.time_end || last.time_start || '';
+                for (let k = items.length - 1; k >= 0; k--) {
+                    if (items[k].type !== 'section') {
+                        nextStart = items[k].time_end || items[k].time_start || '';
+                        break;
+                    }
                 }
                 items.push({
                     id: uid('it'),
@@ -805,6 +911,7 @@
                     time_end: nextStart && def.duration > 0 ? addMinutes(nextStart, def.duration) : '',
                     duration: def.duration,
                     type: type,
+                    heading_level: 2,
                     title: def.title,
                     subtitle: '',
                     categories: '',
@@ -1034,7 +1141,13 @@
     function sortItems(items) {
         if (!Array.isArray(items)) return;
         const typeOrd = { greffe: 1, qualif: 2, duel: 3, warmup: 4, pause: 5, info: 6, podium: 7 };
-        items.sort(function (a, b) {
+        const pinned = {};
+        const regular = [];
+        items.forEach(function (it, idx) {
+            if (it.type === 'section') pinned[idx] = it;
+            else regular.push(it);
+        });
+        regular.sort(function (a, b) {
             const ta = timeToMin(a.time_start), tb = timeToMin(b.time_start);
             if (ta !== tb) {
                 if (ta < 0) return 1;
@@ -1043,6 +1156,10 @@
             }
             return (typeOrd[a.type] || 9) - (typeOrd[b.type] || 9);
         });
+        let rIdx = 0;
+        for (let i = 0; i < items.length; i++) {
+            items[i] = pinned[i] ? pinned[i] : regular[rIdx++];
+        }
     }
 
     // Init
