@@ -221,10 +221,10 @@ include('Common/Templates/head.php');
                 <div id="ppPreviewHtml" class="pp-preview-html"></div>
                 <div id="ppPreviewPdfWrap" class="pp-preview-pdf-wrap" style="display:none">
                     <div class="pp-preview-pdf-bar">
-                        <span>Rendu exact généré par TCPDF / En-tête officiel Ianseo</span>
+                        <span id="ppPdfStatusText">Rendu exact généré par TCPDF / En-tête officiel Ianseo</span>
                         <button type="button" class="pp-btn pp-btn-xs pp-btn-soft" id="btnRefreshPdf">Actualiser le PDF</button>
                     </div>
-                    <iframe id="ppPdfFrame" class="pp-pdf-frame" title="Aperçu PDF"></iframe>
+                    <iframe id="ppPdfFrame" name="ppPdfFrameName" class="pp-pdf-frame" title="Aperçu PDF"></iframe>
                 </div>
             </div>
         </aside>

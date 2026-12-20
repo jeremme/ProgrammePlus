@@ -10,6 +10,9 @@
     let isDirty = !BOOT.hasSaved;
     let activePreviewTab = 'html';
     let dragInfo = null;
+    let pdfDebounceTimer = null;
+    let pdfAbortCtrl = null;
+    let pdfBlobUrl = null;
 
     // Helpers
     function uid(prefix) {
@@ -355,9 +358,13 @@
         return sections;
     }
 
-    function renderPreview() {
+    function renderPreview(immediatePdf) {
         if (activePreviewTab === 'pdf') {
-            refreshPdfPreview();
+            if (immediatePdf) {
+                refreshPdfPreview();
+            } else {
+                schedulePdfPreview();
+            }
             return;
         }
         const wrap = document.getElementById('ppPreviewHtml');
@@ -581,11 +588,50 @@
         form.submit();
     }
 
-    function refreshPdfPreview() {
+    function schedulePdfPreview() {
+        if (pdfDebounceTimer) clearTimeout(pdfDebounceTimer);
+        const barMsg = document.getElementById('ppPdfStatusText');
+        if (barMsg) barMsg.textContent = 'Modifications en cours… actualisation automatique';
+        pdfDebounceTimer = setTimeout(function () {
+            pdfDebounceTimer = null;
+            refreshPdfPreview();
+        }, 850);
+    }
+
+    async function refreshPdfPreview() {
+        if (pdfDebounceTimer) {
+            clearTimeout(pdfDebounceTimer);
+            pdfDebounceTimer = null;
+        }
         const iframe = document.getElementById('ppPdfFrame');
         if (!iframe) return;
-        iframe.name = 'ppPdfFrameName';
-        submitPdf('ppPdfFrameName', false);
+        const barMsg = document.getElementById('ppPdfStatusText');
+
+        if (pdfAbortCtrl) {
+            try { pdfAbortCtrl.abort(); } catch (e) {}
+        }
+        pdfAbortCtrl = new AbortController();
+
+        if (barMsg) barMsg.textContent = 'Génération de l’aperçu PDF…';
+        try {
+            const fd = new FormData();
+            fd.append('payload', JSON.stringify(state));
+            fd.append('download', '0');
+            const res = await fetch(BOOT.pdfUrl, {
+                method: 'POST',
+                body: fd,
+                signal: pdfAbortCtrl.signal
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const blob = await res.blob();
+            if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+            pdfBlobUrl = URL.createObjectURL(blob);
+            iframe.src = pdfBlobUrl;
+            if (barMsg) barMsg.textContent = 'Rendu exact généré par TCPDF / En-tête officiel Ianseo';
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (barMsg) barMsg.textContent = 'Erreur aperçu PDF : ' + (err ? err.message : 'inconnue');
+        }
     }
 
     // =========================================================================
@@ -1123,7 +1169,7 @@
                 activePreviewTab = tab.dataset.tab;
                 document.getElementById('ppPreviewHtml').style.display = activePreviewTab === 'html' ? '' : 'none';
                 document.getElementById('ppPreviewPdfWrap').style.display = activePreviewTab === 'pdf' ? '' : 'none';
-                renderPreview();
+                renderPreview(true);
             });
         });
 
