@@ -1,8 +1,8 @@
 # ProgrammePlus — Module Ianseo de mise en page avancée du programme (PDF)
 
-**ProgrammePlus** est un module personnalisé pour **Ianseo** permettant de concevoir, enrichir et imprimer en PDF un programme de compétition clair, lisible et structuré — tout en conservant **l’en-tête et le pied de page officiels Ianseo** (`OrisPDF`).
+**ProgrammePlus** est un module personnalisé pour **Ianseo** permettant de concevoir, enrichir et imprimer en PDF le **programme de la compétition**, la **liste des officiels** (affectés par départ) et le **Jury d’Appel** — tout en conservant **l’en-tête et le pied de page officiels Ianseo** (`OrisPDF`).
 
-Il résout les limites d’affichage du programme natif (`Scheduler/index.php`) sans jamais modifier ni altérer les tables natives d’Ianseo.
+Il résout les limites d’affichage du programme natif (`Scheduler/index.php`) et de la feuille d’officiels (`Tournament/ManStaffField.php`) sans jamais modifier ni altérer les tables natives d’Ianseo.
 
 ---
 
@@ -29,7 +29,7 @@ Il résout les limites d’affichage du programme natif (`Scheduler/index.php`) 
   - Insertion libre entre n’importe quelles lignes du programme (position préservée lors du tri).
   - **3 niveaux d’importance** : Titre principal (grand), Sous-titre (moyen), Discret / Encadré note + mise en valeur dorée optionnelle (**★**).
   - **Titre et description tous deux optionnels** (titre seul, description seule multi-lignes, ou les deux).
-- **Aperçu en direct** : bascule instantanée entre *Aperçu rapide (HTML)* et *Aperçu PDF réel*.
+- **Aperçu en direct confortable** : bascule instantanée entre *Aperçu rapide (HTML)* et *Aperçu PDF réel* (chargé directement dans l’iframe via `Blob URL` sans ouvrir d’onglet), colonne de droite à défilement indépendant et panneau d’options repliable (**`▾ Replier`**) pour agrandir l’aperçu sur toute la hauteur de l’écran.
 
 ### 3. Export PDF multi-mises en page (En-tête officiel Ianseo)
 - **Périmètres d’impression** :
@@ -52,6 +52,20 @@ Il résout les limites d’affichage du programme natif (`Scheduler/index.php`) 
   - **Note répétée en bas de chaque page** (ex. *« Horaires indicatifs susceptibles d’être ajustés selon le déroulement de la compétition. »*)
   - Préréglages rapides en 1 clic et gestion anti-coupure de blocs / anti-en-têtes orphelins
 
+### 4. Gestion des Officiels de la compétition & PDF Jury d’Appel
+- **Onglet dédié « Officiels de la compétition »** :
+  - **Import / Fusion depuis Ianseo** (`Tournament/ManStaffField.php` → tables `TournamentInvolved`, `InvolvedType` et `Countries` pour les clubs/comités) ou ajout/édition manuelle.
+  - Liste des fonctions structurée selon les **4 catégories officielles Ianseo** : *Corps arbitral*, *Direction des tirs*, *Jury d’Appel* et *Organisation & Officiels techniques*.
+  - **Affectation par départ** en 1 clic par pastilles (*Tous les départs* ou sélection de départs précis : Départ 1, Départ 2, Départ 3…), glisser-déposer (`⋮⋮`) et tri automatique par fonction.
+- **PDF dédié « Officiels de la compétition »** (`pdf_officials.php`) :
+  - **3 modes de regroupement** : *Par catégorie de fonction*, *Par fonction exacte* ou *Par Départ*.
+  - Périmètre (*Toute la compétition*, *1 page par départ*, *Un seul départ*), Portrait/Paysage, Standard/Compact, 1 ou 2 colonnes côte à côte.
+  - Affichage optionnel du **n° de licence**, du **club / comité** et de la colonne **Départ(s) affecté(s)**.
+- **Bouton dédié « PDF Jury d’Appel »** : génère en un clic une feuille officielle `JURY D'APPEL` contenant uniquement les membres du Jury d’Appel (*Président(e)*, *Membre*, *Suppléant*) avec respect des options choisies.
+- **Intégration optionnelle sur le PDF du Programme** :
+  - Case à cocher pour afficher les officiels directement **dans chaque bloc Départ** (filtrés sur les officiels affectés à ce départ) ou en **bloc récapitulatif** (début ou fin de programme).
+  - Sélection libre des fonctions à afficher sur le programme via pastilles (**Arbitres & Délégué technique** par défaut, plus raccourcis *Défaut*, *Tous*, *Aucun*).
+
 ---
 
 ## Installation
@@ -72,7 +86,7 @@ Il résout les limites d’affichage du programme natif (`Scheduler/index.php`) 
 1. Ouvrez une compétition dans Ianseo.
 2. Allez dans le menu **Modules › Programme amélioré (PDF)**.
 3. Au premier chargement, le module pré-charge automatiquement le programme natif de la compétition (sans rien enregistrer tant que vous ne cliquez pas sur **Enregistrer**).
-4. Ajustez le contenu à gauche, choisissez le périmètre et la mise en page à droite, vérifiez dans l’aperçu puis cliquez sur **Ouvrir le PDF** ou **Télécharger PDF**.
+4. Ajustez le contenu dans l’onglet **Programme** et/ou gérez les officiels par départ dans l’onglet **Officiels de la compétition**, vérifiez dans l’aperçu puis cliquez sur **Ouvrir PDF Programme**, **Ouvrir PDF Officiels** ou **PDF Jury d’Appel**.
 
 ---
 
@@ -81,13 +95,15 @@ Il résout les limites d’affichage du programme natif (`Scheduler/index.php`) 
 ```text
 ProgrammePlus/
 ├── menu.php          # Déclaration de l'entrée dans le menu Modules d'Ianseo
-├── index.php         # Interface principale (éditeur, options PDF, aperçu HTML/PDF)
-├── ajax.php          # Endpoint JSON (chargement, sauvegarde, import natif, modèles)
-├── pdf.php           # Générateur PDF multi-mises en page (sous-classe d'OrisPDF)
+├── index.php         # Interface principale (onglets Programme & Officiels, options PDF, aperçus)
+├── ajax.php          # Endpoint JSON (chargement, sauvegarde, import natif programme & officiels)
+├── pdf.php           # Générateur PDF multi-mises en page du Programme
+├── pdf_officials.php # Générateur PDF dédié aux Officiels et au Jury d'Appel
 ├── inc/
-│   └── lib.php       # Modèle de données, persistance, importateur natif et formatage cibles
+│   ├── lib.php       # Modèle de données, persistance ModulesParameters, importateurs natifs
+│   └── pdf_base.php  # Classe PDF commune (en-tête & pied de page officiels Ianseo OrisPDF)
 └── assets/
-    ├── app.js        # Logique interactive de l'éditeur et aperçu live (Vanilla JS)
+    ├── app.js        # Logique interactive des éditeurs et aperçus live (Vanilla JS)
     └── style.css     # Styles isolés (.pp-wrap) compatibles avec l'interface Ianseo
 ```
 
