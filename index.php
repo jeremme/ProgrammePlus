@@ -1,0 +1,253 @@
+<?php
+/**
+ * ProgrammePlus — Page principale du module (éditeur + réglages de mise en page + aperçu & PDF).
+ */
+require_once(dirname(__FILE__, 4) . '/config.php');
+require_once(dirname(__FILE__) . '/inc/lib.php');
+
+CheckTourSession(true);
+checkFullACL(AclCompetition, 'cSchedule', AclReadOnly);
+
+$tourId = (int)$_SESSION['TourId'];
+$saved = pp_load_schedule($tourId);
+$hasSaved = ($saved !== null);
+if (!$hasSaved) {
+    $schedule = pp_import_native_schedule($tourId, 'simplified');
+} else {
+    $schedule = $saved;
+}
+$context = pp_get_tournament_context($tourId);
+$itemTypes = pp_item_types();
+$themes = pp_themes();
+
+$cssPath = __DIR__ . '/assets/style.css';
+$jsPath  = __DIR__ . '/assets/app.js';
+
+$PAGE_TITLE = 'Programme amélioré (PDF)';
+if (empty($JS_SCRIPT)) $JS_SCRIPT = array();
+$JS_SCRIPT[] = '<link href="' . pp_url('assets/style.css') . '?v=' . (is_file($cssPath) ? filemtime($cssPath) : time()) . '" rel="stylesheet" type="text/css">';
+
+include('Common/Templates/head.php');
+?>
+<div class="pp-wrap" id="ppApp">
+    <!-- Bandeau supérieur -->
+    <header class="pp-header">
+        <div class="pp-header-left">
+            <div class="pp-kicker">Module Ianseo · ProgrammePlus</div>
+            <h1 class="pp-title">Mise en page du programme &amp; Export PDF</h1>
+            <div class="pp-subtitle">
+                Compétition : <strong><?= pp_h($context['name'] ?: $context['code']) ?></strong>
+                <?php if ($context['where']): ?> · <?= pp_h($context['where']) ?><?php endif; ?>
+            </div>
+        </div>
+        <div class="pp-header-actions">
+            <span class="pp-status" id="ppStatus">
+                <?= $hasSaved ? 'Programme enregistré chargé' : 'Pré-chargé depuis le programme natif Ianseo (non enregistré)' ?>
+            </span>
+            <button type="button" class="pp-btn pp-btn-primary" id="btnSave">Enregistrer</button>
+            <button type="button" class="pp-btn pp-btn-accent" id="btnOpenPdf">Ouvrir le PDF</button>
+            <button type="button" class="pp-btn pp-btn-ghost" id="btnDownloadPdf">Télécharger PDF</button>
+        </div>
+    </header>
+
+    <!-- Barre d'outils source (Importer natif / Créer de zéro / Modèle) -->
+    <section class="pp-toolbar">
+        <div class="pp-toolbar-group">
+            <span class="pp-toolbar-label">Source :</span>
+            <select id="importDuelMode" class="pp-select" title="Gestion des matchs de classement lors de l'import natif">
+                <option value="simplified">Duels simplifiés (+ mention matchs 5–16)</option>
+                <option value="main_only">Duels : phases principales uniquement (1/8, 1/4, 1/2, Finales)</option>
+                <option value="detailed">Duels détaillés (toutes les lignes natives Ianseo)</option>
+            </select>
+            <label class="pp-check" style="font-size:12.5px;white-space:nowrap" title="Importer les échauffements de duels et leurs cibles depuis Final/ManTraining.php">
+                <input type="checkbox" id="importIncludeWarmups" checked> Échauffements duels
+            </label>
+            <button type="button" class="pp-btn pp-btn-soft" id="btnImportNative">Importer depuis Ianseo</button>
+            <button type="button" class="pp-btn pp-btn-soft" id="btnMergeNative" title="Ajoute les lignes natives à la suite sans effacer vos ajouts">Fusionner depuis Ianseo</button>
+        </div>
+        <div class="pp-toolbar-group">
+            <button type="button" class="pp-btn pp-btn-outline" id="btnNewBlank">Créer de zéro (vide)</button>
+            <button type="button" class="pp-btn pp-btn-outline" id="btnNewClassic">Modèle concours type</button>
+            <button type="button" class="pp-btn pp-btn-outline" id="btnAddDay">+ Ajouter une journée</button>
+        </div>
+    </section>
+
+    <!-- Corps principal : Éditeur à gauche, Options PDF & Aperçu à droite -->
+    <div class="pp-layout">
+        <!-- Colonne gauche : Éditeur structuré -->
+        <div class="pp-editor-col">
+            <div class="pp-editor-bar">
+                <h2>Contenu du programme</h2>
+                <div class="pp-editor-bar-actions">
+                    <button type="button" class="pp-btn pp-btn-xs pp-btn-outline" id="btnSortAll">Trier tout par heure</button>
+                    <button type="button" class="pp-btn pp-btn-xs pp-btn-outline" id="btnExpandAll">Tout déplier</button>
+                    <button type="button" class="pp-btn pp-btn-xs pp-btn-outline" id="btnCollapseAll">Tout replier</button>
+                </div>
+            </div>
+            <div id="ppDaysContainer" class="pp-days-container"></div>
+        </div>
+
+        <!-- Colonne droite : Réglages PDF & Aperçu -->
+        <aside class="pp-side-col">
+            <div class="pp-card pp-settings-card">
+                <div class="pp-card-head">
+                    <h2>Options de mise en page PDF</h2>
+                    <span class="pp-badge-info">En-tête officiel Ianseo</span>
+                </div>
+
+                <div class="pp-form-grid">
+                    <!-- Périmètre -->
+                    <div class="pp-field pp-field-full">
+                        <label for="optScope">Périmètre à imprimer</label>
+                        <select id="optScope" class="pp-select">
+                            <option value="all">Programme complet (toute la compétition)</option>
+                            <option value="day_split">Programme complet — 1 page par journée</option>
+                            <option value="depart_split">Programme complet — 1 page par départ</option>
+                            <option value="day">Une seule journée au choix…</option>
+                            <option value="depart">Un seul départ au choix…</option>
+                        </select>
+                    </div>
+
+                    <div class="pp-field pp-field-full" id="wrapScopeDay" style="display:none">
+                        <label for="optScopeDay">Journée à imprimer</label>
+                        <select id="optScopeDay" class="pp-select"></select>
+                    </div>
+
+                    <div class="pp-field pp-field-full" id="wrapScopeDepart" style="display:none">
+                        <label for="optScopeDepart">Départ à imprimer</label>
+                        <select id="optScopeDepart" class="pp-select"></select>
+                    </div>
+
+                    <!-- Style & Orientation -->
+                    <div class="pp-field">
+                        <label for="optStyle">Style</label>
+                        <select id="optStyle" class="pp-select">
+                            <option value="table">Tableau structuré</option>
+                            <option value="timeline">Timeline (Frise)</option>
+                        </select>
+                    </div>
+
+                    <div class="pp-field">
+                        <label for="optOrientation">Orientation</label>
+                        <select id="optOrientation" class="pp-select">
+                            <option value="P">Vertical (Portrait A4)</option>
+                            <option value="L">Horizontal (Paysage A4)</option>
+                        </select>
+                    </div>
+
+                    <!-- Densité & Colonnes -->
+                    <div class="pp-field">
+                        <label for="optDensity">Densité</label>
+                        <select id="optDensity" class="pp-select">
+                            <option value="normal">Standard (aéré)</option>
+                            <option value="compact">Compact (optimisé)</option>
+                        </select>
+                    </div>
+
+                    <div class="pp-field">
+                        <label for="optColumns">Disposition colonnes</label>
+                        <select id="optColumns" class="pp-select">
+                            <option value="1">1 colonne (pleine largeur)</option>
+                            <option value="2">2 colonnes côte à côte</option>
+                        </select>
+                    </div>
+
+                    <!-- Regroupement & Couleur -->
+                    <div class="pp-field">
+                        <label for="optGroupBy">Regroupement</label>
+                        <select id="optGroupBy" class="pp-select">
+                            <option value="depart">Par Départ / Bloc</option>
+                            <option value="day">Chronologique par journée</option>
+                        </select>
+                    </div>
+
+                    <div class="pp-field">
+                        <label for="optTheme">Palette visuelle</label>
+                        <select id="optTheme" class="pp-select">
+                            <?php foreach ($themes as $tk => $tv): ?>
+                                <option value="<?= pp_h($tk) ?>"><?= pp_h($tv['label']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <!-- Libellés en-tête officiel Ianseo -->
+                    <div class="pp-field">
+                        <label for="optDocTitle">Titre (en-tête Ianseo)</label>
+                        <input type="text" id="optDocTitle" class="pp-input" placeholder="PROGRAMME">
+                    </div>
+
+                    <div class="pp-field">
+                        <label for="optDocPhase">Sous-titre (en-tête Ianseo)</label>
+                        <input type="text" id="optDocPhase" class="pp-input" placeholder="Programme">
+                    </div>
+
+                    <!-- Note de bas de programme -->
+                    <div class="pp-field pp-field-full">
+                        <label for="optFooterNote">Note en fin de programme (optionnel)</label>
+                        <input type="text" id="optFooterNote" class="pp-input" placeholder="Horaires indicatifs...">
+                    </div>
+                </div>
+
+                <!-- Cases à cocher -->
+                <div class="pp-checks">
+                    <label class="pp-check"><input type="checkbox" id="optShowEndTime"> Afficher l’heure de fin (ex. 12:45–13:15)</label>
+                    <label class="pp-check"><input type="checkbox" id="optShowDuration"> Afficher la durée (ex. 30 min)</label>
+                    <label class="pp-check"><input type="checkbox" id="optShowBadges"> Afficher les badges de type (Greffe, Qualifs…)</label>
+                    <label class="pp-check"><input type="checkbox" id="optShowCategories"> Afficher les catégories</label>
+                    <label class="pp-check"><input type="checkbox" id="optPageBreakDay"> Saut de page entre chaque journée</label>
+                    <label class="pp-check"><input type="checkbox" id="optPageBreakDepart"> Saut de page entre chaque départ</label>
+                </div>
+
+                <!-- Raccourcis de préréglages -->
+                <div class="pp-presets">
+                    <span class="pp-presets-label">Préréglages rapides :</span>
+                    <button type="button" class="pp-chip" data-preset="table_p">Tableau vertical</button>
+                    <button type="button" class="pp-chip" data-preset="table_l_2col">Compact 2 col. paysage</button>
+                    <button type="button" class="pp-chip" data-preset="timeline_v">Timeline verticale</button>
+                    <button type="button" class="pp-chip" data-preset="timeline_h">Timeline horizontale</button>
+                    <button type="button" class="pp-chip" data-preset="by_depart">1 page / départ</button>
+                </div>
+            </div>
+
+            <!-- Aperçu -->
+            <div class="pp-card pp-preview-card">
+                <div class="pp-card-head">
+                    <h2>Aperçu</h2>
+                    <div class="pp-tabs">
+                        <button type="button" class="pp-tab active" data-tab="html">Aperçu rapide</button>
+                        <button type="button" class="pp-tab" data-tab="pdf">Aperçu PDF réel</button>
+                    </div>
+                </div>
+                <div id="ppPreviewHtml" class="pp-preview-html"></div>
+                <div id="ppPreviewPdfWrap" class="pp-preview-pdf-wrap" style="display:none">
+                    <div class="pp-preview-pdf-bar">
+                        <span>Rendu exact généré par TCPDF / En-tête officiel Ianseo</span>
+                        <button type="button" class="pp-btn pp-btn-xs pp-btn-soft" id="btnRefreshPdf">Actualiser le PDF</button>
+                    </div>
+                    <iframe id="ppPdfFrame" class="pp-pdf-frame" title="Aperçu PDF"></iframe>
+                </div>
+            </div>
+        </aside>
+    </div>
+</div>
+
+<!-- Formulaire caché pour poster les données courantes (même non sauvegardées) vers pdf.php -->
+<form id="ppPdfPostForm" action="<?= pp_h(pp_url('pdf.php')) ?>" method="post" target="_blank" style="display:none">
+    <input type="hidden" name="payload" id="ppPdfPayload">
+    <input type="hidden" name="download" id="ppPdfDownload" value="0">
+</form>
+
+<script>
+window.PP_BOOTSTRAP = <?= json_encode(array(
+    'ajaxUrl'   => pp_url('ajax.php'),
+    'pdfUrl'    => pp_url('pdf.php'),
+    'hasSaved'  => $hasSaved,
+    'data'      => $schedule,
+    'context'   => $context,
+    'itemTypes' => $itemTypes,
+    'themes'    => $themes,
+), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+</script>
+<script src="<?= pp_h(pp_url('assets/app.js')) ?>?v=<?= is_file($jsPath) ? filemtime($jsPath) : time() ?>"></script>
+<?php
+include('Common/Templates/tail.php');
