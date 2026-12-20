@@ -70,15 +70,35 @@ try {
             $preserveSettings = is_array($payload) && isset($payload['settings']) && is_array($payload['settings'])
                 ? $payload['settings']
                 : null;
+            $preserveOfficials = is_array($payload) && isset($payload['officials']) && is_array($payload['officials'])
+                ? $payload['officials']
+                : null;
+            $preserveOffSettings = is_array($payload) && isset($payload['officials_settings']) && is_array($payload['officials_settings'])
+                ? $payload['officials_settings']
+                : null;
 
             $imported = pp_import_native_schedule($tourId, $duelMode, $includeWarmups);
             if ($preserveSettings !== null) {
                 $imported['settings'] = array_merge($imported['settings'], $preserveSettings);
-                $imported = pp_normalize_data($imported, $tourId);
             }
+            if ($preserveOffSettings !== null) {
+                $imported['officials_settings'] = array_merge($imported['officials_settings'], $preserveOffSettings);
+            }
+            if ($preserveOfficials !== null && !empty($preserveOfficials)) {
+                $imported['officials'] = $preserveOfficials;
+            }
+            $imported = pp_normalize_data($imported, $tourId);
             echo json_encode(array(
                 'ok'   => true,
                 'data' => $imported,
+            ), JSON_UNESCAPED_UNICODE);
+            break;
+
+        case 'import_officials':
+            $officials = pp_import_native_officials($tourId);
+            echo json_encode(array(
+                'ok'        => true,
+                'officials' => $officials,
             ), JSON_UNESCAPED_UNICODE);
             break;
 

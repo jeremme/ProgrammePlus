@@ -67,10 +67,174 @@ function pp_default_settings() {
         'show_badges'       => true,
         'show_categories'   => true,
         'show_end_time'     => true,
-        'page_break_day'    => false,
-        'page_break_depart' => false,
-        'footer_note'       => 'Horaires indicatifs susceptibles d’être ajustés selon le déroulement de la compétition.',
+        'page_break_day'             => false,
+        'page_break_depart'          => false,
+        'footer_note'                => 'Horaires indicatifs susceptibles d’être ajustés selon le déroulement de la compétition.',
+        // Intégration optionnelle des officiels sur le PDF du programme
+        'show_officials_in_programme'=> false,
+        'officials_in_prog_pos'      => 'depart',  // depart | top | bottom
+        'officials_in_prog_group'    => 'role',    // role | group
+        'officials_in_prog_code'     => false,
+        'officials_in_prog_club'     => false,
+        'officials_in_prog_types'    => pp_default_programme_official_type_ids(),
     );
+}
+
+/**
+ * Fonctions d'officiels affichées par défaut sur le PDF du programme :
+ * tous les arbitres (groupe judge) + Délégué technique (TecDelegate).
+ */
+function pp_default_programme_official_type_ids() {
+    $ids = array();
+    foreach (pp_get_official_types() as $tid => $t) {
+        if ($t['group'] === 'judge' || $t['code'] === 'TecDelegate') {
+            $ids[] = (int)$tid;
+        }
+    }
+    return $ids;
+}
+
+/**
+ * Options par défaut pour le PDF dédié aux Officiels de la compétition.
+ */
+function pp_default_officials_settings() {
+    return array(
+        'doc_title'    => 'OFFICIELS DE LA COMPÉTITION',
+        'doc_phase'    => 'Officiels',
+        'group_by'     => 'group',   // group (par catégorie) | role (par fonction exacte) | depart (par départ)
+        'scope'        => 'all',     // all | depart | depart_split
+        'scope_depart' => '',
+        'orientation'  => 'P',       // P | L
+        'density'      => 'normal',  // normal | compact
+        'columns'      => 1,         // 1 | 2
+        'show_code'    => true,
+        'show_club'    => false,
+        'show_departs' => true,
+        'footer_note'  => '',
+    );
+}
+
+/**
+ * Les 4 grandes catégories d'officiels Ianseo (correspondant aux séparateurs de Tournament/ManStaffField.php).
+ */
+function pp_official_groups() {
+    return array(
+        'judge' => array('key' => 'judge', 'label' => 'Corps arbitral',                    'order' => 1, 'color' => '#1d4ed8', 'bg' => '#dbeafe'),
+        'dos'   => array('key' => 'dos',   'label' => 'Direction des tirs',                'order' => 2, 'color' => '#d97706', 'bg' => '#fef3c7'),
+        'jury'  => array('key' => 'jury',  'label' => 'Jury d’Appel',                      'order' => 3, 'color' => '#7c3aed', 'bg' => '#ede9fe'),
+        'org'   => array('key' => 'org',   'label' => 'Organisation & Officiels techniques','order' => 4, 'color' => '#0f766e', 'bg' => '#ccfbf1'),
+    );
+}
+
+/**
+ * Catalogue complet des fonctions d'officiels depuis InvolvedType (trié exactement comme ManStaffField.php).
+ */
+function pp_get_official_types() {
+    static $cache = null;
+    if ($cache !== null) return $cache;
+
+    $fallbackFr = array(
+        'ChairmanJudge'       => 'Arbitre Responsable',
+        'ChairmanJudgeDeputy' => 'Adjoint à l’arbitre responsable',
+        'Judge'               => 'Arbitre',
+        'JudgeNTO'            => 'Arbitre National',
+        'RaceOfficer'         => 'Officiel de course',
+        'Spotter'             => 'Observateur',
+        'Dos'                 => 'Directeur des tirs',
+        'DosAssistant'        => 'Assistant du Directeur des tirs',
+        'ChairmanJury'        => 'Président(e) du Jury d’Appel',
+        'Jury'                => 'Membre du jury d’appel',
+        'AlternateJury'       => 'Jury d’appel (suppléant)',
+        'TecDelegate'         => 'Délégué technique',
+        'CompManager'         => 'Gestionnaire de compétition',
+        'MedOfficer'          => 'Médecin',
+        'HeadClassifier'      => 'Responsable des Classificateurs',
+        'Classifier'          => 'Classificateur',
+        'ResVerifier'         => 'Contrôle des résultats',
+        'ResultResp'          => 'Responsable des résultats',
+        'FieldResp'           => 'Responsable du terrain',
+        'OrgResponsible'      => 'Responsable du C.O.',
+        'MediaResp'           => 'Responsable des médias',
+        'SportPres'           => 'Présentation du sport',
+        'Announcer'           => 'Speaker / Annonceur',
+        'LogisticResp'        => 'Responsable de la logistique',
+        'ADOfficer'           => 'Agent Antidopage',
+    );
+
+    $types = array();
+    $q = safe_r_sql("SELECT ItId, ItDescription, ItJudge, ItDoS, ItJury, ItOC
+        FROM InvolvedType
+        ORDER BY ItJudge=0, ItJudge, ItDoS=0, ItDoS, ItJury=0, ItJury, ItOC");
+    $rank = 1;
+    while ($r = safe_fetch($q)) {
+        $id = (int)$r->ItId;
+        $desc = trim((string)$r->ItDescription);
+        if ((int)$r->ItJudge > 0) $grp = 'judge';
+        elseif ((int)$r->ItDoS > 0) $grp = 'dos';
+        elseif ((int)$r->ItJury > 0) $grp = 'jury';
+        else $grp = 'org';
+
+        $label = '';
+        if (function_exists('get_text')) {
+            $t = get_text($desc, 'Tournament');
+            if ($t !== '' && $t !== $desc && $t !== '[' . $desc . ']') {
+                $label = $t;
+            }
+        }
+        if ($label === '') {
+            $label = isset($fallbackFr[$desc]) ? $fallbackFr[$desc] : $desc;
+        }
+        $types[$id] = array(
+            'id'    => $id,
+            'code'  => $desc,
+            'label' => $label,
+            'group' => $grp,
+            'order' => $rank++,
+        );
+    }
+
+    $cache = $types;
+    return $cache;
+}
+
+/**
+ * Importe les officiels natifs d'Ianseo (Tournament/ManStaffField.php -> table TournamentInvolved).
+ */
+function pp_import_native_officials($tourId) {
+    $tourId = (int)$tourId;
+    $types = pp_get_official_types();
+    $out = array();
+
+    $q = safe_r_sql("SELECT ti.TiId, ti.TiType, ti.TiCode, ti.TiCodeLocal, ti.TiName, ti.TiGivenName,
+            c.CoCode, c.CoName
+        FROM TournamentInvolved ti
+        LEFT JOIN InvolvedType it ON it.ItId = ti.TiType
+        LEFT JOIN Countries c ON c.CoId = ti.TiCountry AND c.CoTournament = ti.TiTournament
+        WHERE ti.TiTournament = {$tourId}
+        ORDER BY it.ItJudge=0, it.ItJudge, it.ItDoS=0, it.ItDoS, it.ItJury=0, it.ItJury, it.ItOC, ti.TiName, ti.TiGivenName");
+    while ($r = safe_fetch($q)) {
+        $tid = (int)$r->TiType;
+        $tInfo = isset($types[$tid]) ? $types[$tid] : array('label' => 'Officiel', 'group' => 'org');
+        $code = trim((string)$r->TiCode) !== '' ? trim((string)$r->TiCode) : trim((string)$r->TiCodeLocal);
+        $club = trim((string)($r->CoName ?? ''));
+        if ($club === '' && !empty($r->CoCode)) $club = trim((string)$r->CoCode);
+
+        $out[] = array(
+            'id'          => pp_uid('off'),
+            'family_name' => trim((string)$r->TiName),
+            'given_name'  => trim((string)$r->TiGivenName),
+            'code'        => $code,
+            'club'        => $club,
+            'type_id'     => $tid,
+            'type_label'  => $tInfo['label'],
+            'group_key'   => $tInfo['group'],
+            'all_departs' => true,
+            'depart_ids'  => array(),
+            'note'        => '',
+        );
+    }
+
+    return $out;
 }
 
 /**
@@ -237,12 +401,37 @@ function pp_normalize_data($raw, $tourId = 0) {
     $settings['group_by'] = in_array($settings['group_by'], array('depart', 'day'), true) ? $settings['group_by'] : 'depart';
     $themes = pp_themes();
     if (!isset($themes[$settings['theme']])) $settings['theme'] = 'navy';
-    foreach (array('show_duration', 'show_badges', 'show_categories', 'show_end_time', 'page_break_day', 'page_break_depart') as $bk) {
+    foreach (array('show_duration', 'show_badges', 'show_categories', 'show_end_time', 'page_break_day', 'page_break_depart', 'show_officials_in_programme', 'officials_in_prog_code', 'officials_in_prog_club') as $bk) {
         $settings[$bk] = !empty($settings[$bk]);
+    }
+    $settings['officials_in_prog_pos'] = in_array($settings['officials_in_prog_pos'], array('depart', 'top', 'bottom'), true) ? $settings['officials_in_prog_pos'] : 'depart';
+    $settings['officials_in_prog_group'] = in_array($settings['officials_in_prog_group'], array('role', 'group'), true) ? $settings['officials_in_prog_group'] : 'role';
+    if (isset($raw['settings']) && is_array($raw['settings']) && array_key_exists('officials_in_prog_types', $raw['settings']) && is_array($raw['settings']['officials_in_prog_types'])) {
+        $settings['officials_in_prog_types'] = array_values(array_unique(array_map('intval', $raw['settings']['officials_in_prog_types'])));
+    } else {
+        $settings['officials_in_prog_types'] = pp_default_programme_official_type_ids();
     }
     $settings['doc_title']   = trim((string)$settings['doc_title']) !== '' ? trim((string)$settings['doc_title']) : 'PROGRAMME';
     $settings['doc_phase']   = trim((string)$settings['doc_phase']);
     $settings['footer_note'] = trim((string)$settings['footer_note']);
+
+    // Normalisation des options PDF Officiels
+    $offDefaults = pp_default_officials_settings();
+    $offSettings = isset($raw['officials_settings']) && is_array($raw['officials_settings'])
+        ? array_merge($offDefaults, $raw['officials_settings'])
+        : $offDefaults;
+    $offSettings['group_by'] = in_array($offSettings['group_by'], array('group', 'role', 'depart'), true) ? $offSettings['group_by'] : 'group';
+    $offSettings['scope'] = in_array($offSettings['scope'], array('all', 'depart', 'depart_split'), true) ? $offSettings['scope'] : 'all';
+    $offSettings['scope_depart'] = trim((string)$offSettings['scope_depart']);
+    $offSettings['orientation'] = in_array($offSettings['orientation'], array('P', 'L'), true) ? $offSettings['orientation'] : 'P';
+    $offSettings['density'] = in_array($offSettings['density'], array('normal', 'compact'), true) ? $offSettings['density'] : 'normal';
+    $offSettings['columns'] = ((int)$offSettings['columns'] === 2) ? 2 : 1;
+    foreach (array('show_code', 'show_club', 'show_departs') as $bk) {
+        $offSettings[$bk] = !empty($offSettings[$bk]);
+    }
+    $offSettings['doc_title'] = trim((string)$offSettings['doc_title']) !== '' ? trim((string)$offSettings['doc_title']) : 'OFFICIELS DE LA COMPÉTITION';
+    $offSettings['doc_phase'] = trim((string)$offSettings['doc_phase']);
+    $offSettings['footer_note'] = trim((string)$offSettings['footer_note']);
 
     $validTypes = pp_item_types();
     $days = array();
@@ -311,13 +500,127 @@ function pp_normalize_data($raw, $tourId = 0) {
         }
     }
 
+    // Normalisation de la liste des officiels
+    $offTypes = pp_get_official_types();
+    $validGroups = pp_official_groups();
+    $officials = array();
+    if (!empty($raw['officials']) && is_array($raw['officials'])) {
+        foreach ($raw['officials'] as $of) {
+            if (!is_array($of)) continue;
+            $tid = isset($of['type_id']) ? (int)$of['type_id'] : 0;
+            $tInfo = isset($offTypes[$tid]) ? $offTypes[$tid] : null;
+            $grp = (string)($of['group_key'] ?? ($tInfo ? $tInfo['group'] : 'org'));
+            if (!isset($validGroups[$grp])) $grp = $tInfo ? $tInfo['group'] : 'org';
+            $tLabel = trim((string)($of['type_label'] ?? ''));
+            if ($tLabel === '' && $tInfo) $tLabel = $tInfo['label'];
+            if ($tLabel === '') $tLabel = 'Officiel';
+
+            $depIds = array();
+            if (!empty($of['depart_ids']) && is_array($of['depart_ids'])) {
+                foreach ($of['depart_ids'] as $did) {
+                    $did = trim((string)$did);
+                    if ($did !== '') $depIds[] = $did;
+                }
+                $depIds = array_values(array_unique($depIds));
+            }
+            $allDeps = array_key_exists('all_departs', $of) ? !empty($of['all_departs']) : empty($depIds);
+
+            $officials[] = array(
+                'id'          => !empty($of['id']) ? (string)$of['id'] : pp_uid('off'),
+                'family_name' => trim((string)($of['family_name'] ?? '')),
+                'given_name'  => trim((string)($of['given_name'] ?? '')),
+                'code'        => trim((string)($of['code'] ?? '')),
+                'club'        => trim((string)($of['club'] ?? '')),
+                'type_id'     => $tid,
+                'type_label'  => $tLabel,
+                'group_key'   => $grp,
+                'all_departs' => $allDeps,
+                'depart_ids'  => $allDeps ? array() : $depIds,
+                'note'        => trim((string)($of['note'] ?? '')),
+            );
+        }
+    }
+
     return array(
-        'version'    => PP_VERSION,
-        'updated_at' => !empty($raw['updated_at']) ? (string)$raw['updated_at'] : date('Y-m-d H:i:s'),
-        'source'     => !empty($raw['source']) ? (string)$raw['source'] : 'custom',
-        'settings'   => $settings,
-        'days'       => $days,
+        'version'            => PP_VERSION,
+        'updated_at'         => !empty($raw['updated_at']) ? (string)$raw['updated_at'] : date('Y-m-d H:i:s'),
+        'source'             => !empty($raw['source']) ? (string)$raw['source'] : 'custom',
+        'settings'           => $settings,
+        'days'               => $days,
+        'officials_settings' => $offSettings,
+        'officials'          => $officials,
     );
+}
+
+/**
+ * Renvoie la liste plate de tous les départs du programme [id => ['id', 'name', 'day_label', 'day_date']].
+ */
+function pp_collect_departs_flat($data) {
+    $out = array();
+    if (empty($data['days']) || !is_array($data['days'])) return $out;
+    foreach ($data['days'] as $d) {
+        if (empty($d['departs']) || !is_array($d['departs'])) continue;
+        foreach ($d['departs'] as $dep) {
+            $out[$dep['id']] = array(
+                'id'        => $dep['id'],
+                'name'      => $dep['name'],
+                'day_label' => $d['label'],
+                'day_date'  => $d['date'],
+            );
+        }
+    }
+    return $out;
+}
+
+/**
+ * Renvoie les officiels affectés à un départ donné (ou à un ensemble de départs).
+ */
+function pp_filter_officials_for_departs(array $officials, array $departIds) {
+    $res = array();
+    foreach ($officials as $of) {
+        if ($of['family_name'] === '' && $of['given_name'] === '') continue;
+        if (!empty($of['all_departs']) || empty($of['depart_ids'])) {
+            $res[] = $of;
+            continue;
+        }
+        foreach ($departIds as $did) {
+            if (in_array($did, $of['depart_ids'], true)) {
+                $res[] = $of;
+                break;
+            }
+        }
+    }
+    return $res;
+}
+
+/**
+ * Formate le nom d'un officiel (+ licence et/ou club selon les options).
+ */
+function pp_format_official_name(array $of, $showCode = true, $showClub = false) {
+    $name = trim(mb_strtoupper((string)$of['family_name'], 'UTF-8') . ' ' . trim((string)$of['given_name']));
+    $extras = array();
+    if ($showCode && !empty($of['code'])) $extras[] = $of['code'];
+    if ($showClub && !empty($of['club'])) $extras[] = $of['club'];
+    if (!empty($extras)) {
+        $name .= ' (' . implode(' — ', $extras) . ')';
+    }
+    return $name;
+}
+
+/**
+ * Formate le libellé des départs affectés à un officiel.
+ */
+function pp_format_official_departs(array $of, array $departsMap) {
+    if (!empty($of['all_departs']) || empty($of['depart_ids'])) {
+        return 'Tous les départs';
+    }
+    $names = array();
+    foreach ($of['depart_ids'] as $did) {
+        if (isset($departsMap[$did])) {
+            $names[] = $departsMap[$did]['name'];
+        }
+    }
+    return !empty($names) ? implode(', ', $names) : 'Tous les départs';
 }
 
 /**
@@ -1368,9 +1671,10 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
     }
 
     return pp_normalize_data(array(
-        'source'   => 'native_' . $duelMode,
-        'settings' => pp_default_settings(),
-        'days'     => $daysOut,
+        'source'    => 'native_' . $duelMode,
+        'settings'  => pp_default_settings(),
+        'days'      => $daysOut,
+        'officials' => pp_import_native_officials($tourId),
     ), $tourId);
 }
 

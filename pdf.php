@@ -9,7 +9,7 @@
  */
 require_once(dirname(__FILE__, 4) . '/config.php');
 require_once(dirname(__FILE__) . '/inc/lib.php');
-require_once('Common/pdf/OrisPDF.inc.php');
+require_once(dirname(__FILE__) . '/inc/pdf_base.php');
 
 CheckTourSession(true);
 checkFullACL(AclCompetition, 'cSchedule', AclReadOnly);
@@ -47,107 +47,6 @@ $settings = $plan['settings'];
 $sections = $plan['sections'];
 
 /**
- * Sous-classe de OrisPDF conservant STRICTEMENT l'en-tête et le pied de page officiels Ianseo,
- * tout en corrigeant la largeur du titre pour le format Paysage (L).
- */
-class ProgrammeOrisPDF extends OrisPDF {
-    public $programmeFooterNote = '';
-
-    public function Header() {
-        $LeftStart = 10;
-        $RightStart = 10;
-        $ImgSizeReq = 20;
-
-        if ($this->ToPaths['ToLeft'] && is_file($this->ToPaths['ToLeft'])) {
-            $im = @getimagesize($this->ToPaths['ToLeft']);
-            if ($im && $im[1] > 0) {
-                $this->Image($this->ToPaths['ToLeft'], 10, 5, 0, $ImgSizeReq);
-                $LeftStart += ($im[0] * $ImgSizeReq / $im[1]) + 1;
-            }
-        }
-        if ($this->ToPaths['ToRight'] && is_file($this->ToPaths['ToRight'])) {
-            $im = @getimagesize($this->ToPaths['ToRight']);
-            if ($im && $im[1] > 0) {
-                $this->Image($this->ToPaths['ToRight'], (($this->w - 10) - ($im[0] * $ImgSizeReq / $im[1])), 5, 0, $ImgSizeReq);
-                $RightStart += ($im[0] * $ImgSizeReq / $im[1]) + 1;
-            }
-        }
-
-        // Lieu & Dates
-        $this->SetXY($LeftStart, 5);
-        $this->SetFont($this->FontStd, '', 10);
-        $this->SetTextColor(0, 0, 0);
-        $this->MultiCell(35, 5, $this->Where, 0, 'L');
-        $this->SetXY($LeftStart, 20);
-        $this->MultiCell(35, 5, TournamentDate2StringShort($this->DtFrom, $this->DtTo), 0, 'L');
-
-        // Nom de la compétition
-        $this->SetXY($LeftStart + 35, 5);
-        $this->SetFont($this->FontStd, 'B', 11);
-        $this->Cell($this->w - $LeftStart - $RightStart - 35, 5, preg_replace("/[\r\n]+/sim", ' ', $this->Name), 0, 0, 'L');
-
-        if ($this->Event != '') {
-            $this->SetXY($LeftStart + 35, 12.5);
-            $this->SetFont($this->FontStd, 'B', 11);
-            $this->Cell($this->w - $LeftStart - $RightStart - 35, 5, $this->Event, 0, 0, 'L');
-        }
-        if ($this->EvPhase != '') {
-            $this->SetXY($LeftStart + 35, 19.5);
-            $this->SetFont($this->FontStd, 'B', 11);
-            $this->Cell($this->w - $LeftStart - $RightStart - 35, 5, $this->EvPhase, 0, 0, 'L');
-        }
-
-        // Ligne de séparation officielle
-        $this->SetDrawColor(0, 0, 0);
-        $this->SetLineWidth(0.3);
-        $this->Line(5, 30, $this->w - 5, 30);
-        $this->SetLineWidth(0.1);
-
-        // Titre centré sur toute la largeur (Portrait OU Paysage)
-        $this->SetXY(10, 30);
-        $this->SetFont($this->FontStd, 'B', 12);
-        $this->Cell($this->w - 20, 7, mb_convert_case($this->Title, MB_CASE_UPPER, 'UTF-8'), 0, 1, 'C');
-
-        if ($this->EvComment != '') {
-            $this->SetXY($this->w - 70, 30);
-            $this->SetFont($this->FontStd, 'B', 8);
-            $this->Cell(60, 7, $this->EvComment, 0, 1, 'R');
-        }
-
-        $this->SetFont($this->FontStd, '', 8);
-        $this->lastY = OrisPDF::topStart - 4;
-        $this->SetXY(OrisPDF::leftMargin, $this->lastY);
-    }
-
-    public function Footer() {
-        if ($this->programmeFooterNote !== '') {
-            $TopStart = ($this->h - (15 + $this->extraBottomMargin));
-            $this->SetFont($this->FontStd, 'I', 7.5);
-            $this->SetTextColor(71, 85, 105);
-            $noteW = $this->w - 20;
-            $lines = max(1, (int)$this->getNumLines($this->programmeFooterNote, $noteW));
-            $noteH = $lines * 3.6;
-            $this->SetXY(10, $TopStart - $noteH - 1.2);
-            $this->MultiCell($noteW, 3.6, $this->programmeFooterNote, 0, 'C', false);
-            $this->SetTextColor(0, 0, 0);
-        }
-        parent::Footer();
-    }
-}
-
-/**
- * Convertit une couleur hexadécimale (#rrggbb) en [r, g, b].
- */
-function pp_hex_rgb($hex) {
-    $hex = ltrim((string)$hex, '#');
-    if (strlen($hex) === 3) {
-        $hex = $hex[0].$hex[0].$hex[1].$hex[1].$hex[2].$hex[2];
-    }
-    if (strlen($hex) !== 6) return array(27, 73, 101);
-    return array(hexdec(substr($hex, 0, 2)), hexdec(substr($hex, 2, 2)), hexdec(substr($hex, 4, 2)));
-}
-
-/**
  * Moteur de rendu PDF ProgrammePlus.
  */
 class ProgrammePdfRenderer {
@@ -156,6 +55,8 @@ class ProgrammePdfRenderer {
     private $settings;
     private $theme;
     private $itemTypes;
+    private $officials = array();
+    private $departsMap = array();
     private $isCompact;
     private $isBw;
     private $orientation;
@@ -174,9 +75,11 @@ class ProgrammePdfRenderer {
     private $fsBadge;
     private $rowPad;
 
-    public function __construct(ProgrammeOrisPDF $pdf, array $settings) {
+    public function __construct(ProgrammeOrisPDF $pdf, array $settings, array $officials = array(), array $departsMap = array()) {
         $this->pdf = $pdf;
         $this->settings = $settings;
+        $this->officials = $officials;
+        $this->departsMap = $departsMap;
         $themes = pp_themes();
         $this->theme = isset($themes[$settings['theme']]) ? $themes[$settings['theme']] : $themes['navy'];
         $this->itemTypes = pp_item_types();
@@ -281,6 +184,21 @@ class ProgrammePdfRenderer {
             return;
         }
 
+        // Collecter les IDs de départs affichés dans ce périmètre (pour filtrer les officiels en bloc global)
+        $renderedDepartIds = array();
+        foreach ($sections as $sec) {
+            foreach ($sec['blocks'] as $blk) {
+                if (!empty($blk['id'])) $renderedDepartIds[] = $blk['id'];
+            }
+        }
+        $showOffGlobal = (!empty($this->settings['show_officials_in_programme']) && !empty($this->officials));
+        $offPos = $this->settings['officials_in_prog_pos'] ?? 'depart';
+
+        if ($showOffGlobal && $offPos === 'top') {
+            $this->drawGlobalOfficialsBox($renderedDepartIds);
+            $this->pdf->Ln($this->isCompact ? 2.0 : 3.5);
+        }
+
         $wantTwoCols = ((int)$this->settings['columns'] === 2);
         $isHorizTimeline = ($this->settings['style'] === 'timeline' && $this->orientation === 'L' && !$wantTwoCols);
 
@@ -338,6 +256,140 @@ class ProgrammePdfRenderer {
                 }
             }
         }
+
+        if ($showOffGlobal && $offPos === 'bottom') {
+            $this->pdf->Ln($this->isCompact ? 2.5 : 4.0);
+            $this->drawGlobalOfficialsBox($renderedDepartIds);
+        }
+    }
+
+    // =========================================================================
+    // OFFICIELS INTÉGRÉS AU PROGRAMME (en-tête de départ ou encadré récapitulatif)
+    // =========================================================================
+    private function formatOfficialsSummaryLines(array $list) {
+        if (empty($list)) return array();
+        $groups = pp_official_groups();
+        $types  = pp_get_official_types();
+        usort($list, function($a, $b) use ($groups, $types) {
+            $ga = isset($groups[$a['group_key']]) ? $groups[$a['group_key']]['order'] : 99;
+            $gb = isset($groups[$b['group_key']]) ? $groups[$b['group_key']]['order'] : 99;
+            if ($ga !== $gb) return $ga <=> $gb;
+            $ta = isset($types[$a['type_id']]) ? $types[$a['type_id']]['order'] : 999;
+            $tb = isset($types[$b['type_id']]) ? $types[$b['type_id']]['order'] : 999;
+            if ($ta !== $tb) return $ta <=> $tb;
+            return strcmp($a['family_name'] . ' ' . $a['given_name'], $b['family_name'] . ' ' . $b['given_name']);
+        });
+
+        $byKey = array();
+        $byGroup = (($this->settings['officials_in_prog_group'] ?? 'role') === 'group');
+        $showCode = !empty($this->settings['officials_in_prog_code']);
+        $showClub = !empty($this->settings['officials_in_prog_club']);
+
+        foreach ($list as $of) {
+            $label = $byGroup ? ($groups[$of['group_key']]['label'] ?? 'Officiels') : $of['type_label'];
+            $name = pp_format_official_name($of, $showCode, $showClub);
+            if ($byGroup && $of['type_label'] !== '') {
+                $name .= ' [' . $of['type_label'] . ']';
+            }
+            $byKey[$label][] = $name;
+        }
+
+        $lines = array();
+        foreach ($byKey as $lbl => $names) {
+            $lines[] = array('label' => $lbl, 'names' => implode(', ', $names));
+        }
+        return $lines;
+    }
+
+    private function filterOfficialsForProgramme(array $list) {
+        $allowed = isset($this->settings['officials_in_prog_types']) && is_array($this->settings['officials_in_prog_types'])
+            ? array_map('intval', $this->settings['officials_in_prog_types'])
+            : pp_default_programme_official_type_ids();
+        if (empty($allowed)) return array();
+        return array_values(array_filter($list, function($of) use ($allowed) {
+            return in_array((int)($of['type_id'] ?? 0), $allowed, true);
+        }));
+    }
+
+    private function officialsTextForDepart($departId) {
+        if (empty($this->settings['show_officials_in_programme']) || ($this->settings['officials_in_prog_pos'] ?? 'depart') !== 'depart' || empty($this->officials)) {
+            return '';
+        }
+        if ($departId === '' || substr($departId, -4) === '_all') {
+            $list = $this->officials;
+        } else {
+            $list = pp_filter_officials_for_departs($this->officials, array($departId));
+        }
+        $list = $this->filterOfficialsForProgramme($list);
+        $lines = $this->formatOfficialsSummaryLines($list);
+        if (empty($lines)) return '';
+        $parts = array();
+        foreach ($lines as $ln) {
+            $parts[] = $ln['label'] . ' : ' . $ln['names'];
+        }
+        return implode('  ·  ', $parts);
+    }
+
+    private function drawGlobalOfficialsBox(array $departIds) {
+        $list = !empty($departIds) ? pp_filter_officials_for_departs($this->officials, $departIds) : $this->officials;
+        $list = $this->filterOfficialsForProgramme($list);
+        $lines = $this->formatOfficialsSummaryLines($list);
+        if (empty($lines)) return;
+
+        $x = $this->marginL;
+        $w = $this->pageW();
+        $padY = $this->isCompact ? 1.5 : 2.2;
+        $labelW = $this->isCompact ? 42 : 50;
+        $valW = $w - $labelW - 6;
+
+        $boxH = ($padY * 2) + ($this->isCompact ? 4.5 : 5.5);
+        foreach ($lines as $ln) {
+            $this->pdf->SetFont($this->pdf->FontStd, 'B', $this->fsSub);
+            $lh = $this->pdf->getStringHeight($labelW, $ln['label'] . ' :');
+            $this->pdf->SetFont($this->pdf->FontStd, '', $this->fsSub);
+            $vh = $this->pdf->getStringHeight($valW, $ln['names']);
+            $boxH += max($lh, $vh) + 0.8;
+        }
+
+        $this->ensureSpace($boxH + 2);
+        $y = $this->pdf->GetY();
+
+        $this->setFillHex($this->theme['soft']);
+        $this->setDrawHex($this->theme['border']);
+        $this->pdf->SetLineWidth(0.2);
+        $this->pdf->RoundedRect($x, $y, $w, $boxH, 1.2, '1111', 'DF');
+        $this->setFillHex($this->theme['primary']);
+        $this->pdf->Rect($x, $y + 0.2, 1.8, $boxH - 0.4, 'F');
+
+        $curY = $y + $padY;
+        $this->pdf->SetXY($x + 3.5, $curY);
+        $this->setTextHex($this->theme['primary']);
+        $this->pdf->SetFont($this->pdf->FontStd, 'B', $this->fsDep);
+        $this->pdf->Cell($w - 6, $this->isCompact ? 4.0 : 4.8, 'Officiels de la compétition', 0, 1, 'L');
+        $curY += ($this->isCompact ? 4.4 : 5.2);
+
+        foreach ($lines as $ln) {
+            $this->pdf->SetFont($this->pdf->FontStd, 'B', $this->fsSub);
+            $lh = $this->pdf->getStringHeight($labelW, $ln['label'] . ' :');
+            $this->pdf->SetFont($this->pdf->FontStd, '', $this->fsSub);
+            $vh = $this->pdf->getStringHeight($valW, $ln['names']);
+            $rowH = max($lh, $vh);
+
+            $this->pdf->SetXY($x + 3.5, $curY);
+            $this->setTextHex('#334155');
+            $this->pdf->SetFont($this->pdf->FontStd, 'B', $this->fsSub);
+            $this->pdf->MultiCell($labelW, $this->isCompact ? 3.2 : 3.6, $ln['label'] . ' :', 0, 'L', false);
+
+            $this->pdf->SetXY($x + 4.5 + $labelW, $curY);
+            $this->setTextHex('#0f172a');
+            $this->pdf->SetFont($this->pdf->FontStd, '', $this->fsSub);
+            $this->pdf->MultiCell($valW, $this->isCompact ? 3.2 : 3.6, $ln['names'], 0, 'L', false);
+
+            $curY += $rowH + 0.8;
+        }
+
+        $this->pdf->SetY($y + $boxH + 1.0);
+        $this->pdf->SetTextColor(0, 0, 0);
     }
 
     // =========================================================================
@@ -362,7 +414,8 @@ class ProgrammePdfRenderer {
     }
 
     private function measureDepartHeader($w, $blk) {
-        if ($blk['name'] === '' && $blk['categories'] === '' && $blk['subtitle'] === '') {
+        $offTxt = (!empty($blk['id']) && empty($blk['is_continuation'])) ? $this->officialsTextForDepart($blk['id']) : '';
+        if ($blk['name'] === '' && $blk['categories'] === '' && $blk['subtitle'] === '' && $offTxt === '') {
             return 0;
         }
         $padY = $this->isCompact ? 1.2 : 1.8;
@@ -376,6 +429,10 @@ class ProgrammePdfRenderer {
             $this->pdf->SetFont($this->pdf->FontStd, '', $this->fsDepCat);
             $h += 0.6 + $this->pdf->getStringHeight($w - 5, 'Catégories : ' . $blk['categories']);
         }
+        if ($offTxt !== '') {
+            $this->pdf->SetFont($this->pdf->FontStd, '', $this->fsDepCat);
+            $h += 0.7 + $this->pdf->getStringHeight($w - 5, $offTxt);
+        }
         return $h;
     }
 
@@ -383,6 +440,7 @@ class ProgrammePdfRenderer {
         $h = $this->measureDepartHeader($w, $blk);
         if ($h <= 0) return;
 
+        $offTxt = (!empty($blk['id']) && empty($blk['is_continuation'])) ? $this->officialsTextForDepart($blk['id']) : '';
         $y = $this->pdf->GetY();
         $padY = $this->isCompact ? 1.2 : 1.8;
 
@@ -410,7 +468,16 @@ class ProgrammePdfRenderer {
             $this->pdf->SetXY($x + 3.2, $curY);
             $this->setTextHex('#334155');
             $this->pdf->SetFont($this->pdf->FontStd, 'I', $this->fsDepCat);
+            $catH = $this->pdf->getStringHeight($w - 5, 'Catégories : ' . $blk['categories']);
             $this->pdf->MultiCell($w - 5, $this->isCompact ? 3.2 : 3.6, 'Catégories : ' . $blk['categories'], 0, 'L', false);
+            $curY += $catH + 0.5;
+        }
+
+        if ($offTxt !== '') {
+            $this->pdf->SetXY($x + 3.2, $curY);
+            $this->setTextHex('#1e293b');
+            $this->pdf->SetFont($this->pdf->FontStd, '', $this->fsDepCat);
+            $this->pdf->MultiCell($w - 5, $this->isCompact ? 3.2 : 3.6, $offTxt, 0, 'L', false);
         }
 
         $this->pdf->SetY($y + $h + ($this->isCompact ? 0.8 : 1.4));
@@ -777,6 +844,7 @@ class ProgrammePdfRenderer {
                     $contBlk = $blk;
                     $contBlk['name'] = $blk['name'] . ' (suite)';
                     $contBlk['categories'] = '';
+                    $contBlk['is_continuation'] = true;
                     $this->drawDepartHeader($x, $w, $contBlk);
                 }
                 $this->drawTableHeader($x, $w);
@@ -949,6 +1017,7 @@ class ProgrammePdfRenderer {
                     $contBlk = $blk;
                     $contBlk['name'] = $blk['name'] . ' (suite)';
                     $contBlk['categories'] = '';
+                    $contBlk['is_continuation'] = true;
                     $this->drawDepartHeader($x, $w, $contBlk);
                 }
             }
@@ -1166,6 +1235,7 @@ class ProgrammePdfRenderer {
                     $contBlk = $blk;
                     $contBlk['name'] = $blk['name'] . ' (suite)';
                     $contBlk['categories'] = '';
+                    $contBlk['is_continuation'] = true;
                     $this->drawDepartHeader($x0, $w, $contBlk);
                 }
             }
@@ -1339,9 +1409,11 @@ class ProgrammePdfRenderer {
             foreach ($pair as $blk) {
                 $maxH = max($maxH, $this->estimateBlockHeight($colW, $blk));
             }
-            // Si la paire tient sur une page mais pas sur le reste de la page courante, sauter avant !
+            // Si la paire tient sur une page mais pas sur le reste de la page courante, sauter avant
+            // (uniquement si on n'est pas déjà tout en haut d'une nouvelle page juste sous la bannière du jour !)
             $avail = $this->bottomY - $this->pdf->GetY();
-            if ($maxH > $avail && $maxH <= ($this->bottomY - $this->topY)) {
+            $usedOnPage = $this->pdf->GetY() - $this->topY;
+            if ($usedOnPage > 18 && $maxH > $avail && $maxH <= ($this->bottomY - $this->topY)) {
                 $this->addNewPage();
             }
 
@@ -1467,7 +1539,8 @@ $pdf->SetTopMargin(OrisPDF::topStart - 5);
 $pdf->SetAutoPageBreak(false);
 $pdf->startPageGroup();
 
-$renderer = new ProgrammePdfRenderer($pdf, $settings);
+$departsMap = pp_collect_departs_flat($data);
+$renderer = new ProgrammePdfRenderer($pdf, $settings, $data['officials'] ?? array(), $departsMap);
 $renderer->render($sections);
 
 $fileName = 'Programme_' . preg_replace('/[^A-Za-z0-9_-]+/', '_', (string)($_SESSION['TourCode'] ?? 'Competition')) . '.pdf';

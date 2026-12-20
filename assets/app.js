@@ -5,14 +5,25 @@
     const ITEM_TYPES = BOOT.itemTypes || {};
     const THEMES = BOOT.themes || {};
     const CONTEXT = BOOT.context || {};
+    const OFFICIAL_GROUPS = BOOT.officialGroups || {};
+    const OFFICIAL_TYPES = BOOT.officialTypes || [];
+    const DEFAULT_PROG_OFF_TYPES = (BOOT.defaultProgOffTypes || []).map(function (n) { return parseInt(n, 10); });
 
-    let state = JSON.parse(JSON.stringify(BOOT.data || { settings: {}, days: [] }));
+    let state = JSON.parse(JSON.stringify(BOOT.data || { settings: {}, days: [], officials: [], officials_settings: {} }));
+    if (!Array.isArray(state.officials)) state.officials = [];
+    if (!state.officials_settings) state.officials_settings = {};
     let isDirty = !BOOT.hasSaved;
+    let activePane = 'programme'; // programme | officials
     let activePreviewTab = 'html';
+    let activeOffPreviewTab = 'html';
     let dragInfo = null;
+    let dragOffIdx = null;
     let pdfDebounceTimer = null;
     let pdfAbortCtrl = null;
     let pdfBlobUrl = null;
+    let offPdfDebounceTimer = null;
+    let offPdfAbortCtrl = null;
+    let offPdfBlobUrl = null;
 
     // Helpers
     function uid(prefix) {
@@ -72,7 +83,33 @@
         isDirty = true;
         setStatus('Modifications non enregistrées', 'dirty');
         syncScopeDropdowns();
-        renderPreview();
+        updateOfficialsBadge();
+        if (activePane === 'officials') {
+            renderOfficialsPreview();
+        } else {
+            renderPreview();
+        }
+    }
+
+    function getAllDepartsFlat() {
+        const list = [];
+        (state.days || []).forEach(function (d) {
+            (d.departs || []).forEach(function (dep) {
+                list.push({ id: dep.id, name: dep.name || 'Départ', day_label: d.label || d.date });
+            });
+        });
+        return list;
+    }
+
+    function updateOfficialsBadge() {
+        const badge = document.getElementById('ppOffCount');
+        if (badge) {
+            const cnt = (state.officials || []).filter(function (o) {
+                return (o.family_name || '').trim() || (o.given_name || '').trim();
+            }).length;
+            badge.textContent = String(cnt);
+        }
+        renderOffInProgTypePills();
     }
 
     // =========================================================================
@@ -253,6 +290,32 @@
         document.getElementById('optPageBreakDay').checked = !!s.page_break_day;
         document.getElementById('optPageBreakDepart').checked = !!s.page_break_depart;
 
+        // Options d'intégration des officiels dans le programme
+        document.getElementById('optShowOffInProg').checked = !!s.show_officials_in_programme;
+        document.getElementById('optOffInProgPos').value = s.officials_in_prog_pos || 'depart';
+        document.getElementById('optOffInProgGroup').value = s.officials_in_prog_group || 'role';
+        document.getElementById('optOffInProgCode').checked = !!s.officials_in_prog_code;
+        document.getElementById('optOffInProgClub').checked = !!s.officials_in_prog_club;
+        document.getElementById('wrapOffInProgOpts').style.display = s.show_officials_in_programme ? '' : 'none';
+        if (!Array.isArray(s.officials_in_prog_types)) {
+            s.officials_in_prog_types = DEFAULT_PROG_OFF_TYPES.slice();
+        }
+        renderOffInProgTypePills();
+
+        // Options PDF Officiels
+        const os = state.officials_settings || {};
+        document.getElementById('optOffGroupBy').value = os.group_by || 'group';
+        document.getElementById('optOffScope').value = os.scope || 'all';
+        document.getElementById('optOffOrientation').value = os.orientation || 'P';
+        document.getElementById('optOffDensity').value = os.density || 'normal';
+        document.getElementById('optOffColumns').value = String(os.columns || 1);
+        document.getElementById('optOffDocTitle').value = os.doc_title || 'OFFICIELS DE LA COMPÉTITION';
+        document.getElementById('optOffDocPhase').value = os.doc_phase || '';
+        document.getElementById('optOffFooterNote').value = os.footer_note || '';
+        document.getElementById('optOffShowCode').checked = os.show_code !== false;
+        document.getElementById('optOffShowClub').checked = !!os.show_club;
+        document.getElementById('optOffShowDeparts').checked = os.show_departs !== false;
+
         syncScopeDropdowns();
     }
 
@@ -291,6 +354,20 @@
         } else if (selDep.options.length > 0) {
             s.scope_depart = selDep.value;
         }
+
+        // Sync dropdown Départ pour l'onglet Officiels
+        const os = state.officials_settings || {};
+        const wrapOffDep = document.getElementById('wrapOffScopeDepart');
+        const selOffDep = document.getElementById('optOffScopeDepart');
+        if (wrapOffDep && selOffDep) {
+            wrapOffDep.style.display = os.scope === 'depart' ? '' : 'none';
+            selOffDep.innerHTML = depHtml || '<option value="">(Aucun départ)</option>';
+            if (os.scope_depart && selOffDep.querySelector('option[value="' + CSS.escape(os.scope_depart) + '"]')) {
+                selOffDep.value = os.scope_depart;
+            } else if (selOffDep.options.length > 0) {
+                os.scope_depart = selOffDep.value;
+            }
+        }
     }
 
     function readSettingsFromUI() {
@@ -314,6 +391,31 @@
         s.show_categories = document.getElementById('optShowCategories').checked;
         s.page_break_day = document.getElementById('optPageBreakDay').checked;
         s.page_break_depart = document.getElementById('optPageBreakDepart').checked;
+
+        s.show_officials_in_programme = document.getElementById('optShowOffInProg').checked;
+        s.officials_in_prog_pos = document.getElementById('optOffInProgPos').value;
+        s.officials_in_prog_group = document.getElementById('optOffInProgGroup').value;
+        s.officials_in_prog_code = document.getElementById('optOffInProgCode').checked;
+        s.officials_in_prog_club = document.getElementById('optOffInProgClub').checked;
+        document.getElementById('wrapOffInProgOpts').style.display = s.show_officials_in_programme ? '' : 'none';
+
+        markDirty();
+    }
+
+    function readOfficialsSettingsFromUI() {
+        const os = state.officials_settings;
+        os.group_by = document.getElementById('optOffGroupBy').value;
+        os.scope = document.getElementById('optOffScope').value;
+        os.scope_depart = document.getElementById('optOffScopeDepart').value;
+        os.orientation = document.getElementById('optOffOrientation').value;
+        os.density = document.getElementById('optOffDensity').value;
+        os.columns = parseInt(document.getElementById('optOffColumns').value, 10) === 2 ? 2 : 1;
+        os.doc_title = document.getElementById('optOffDocTitle').value.trim() || 'OFFICIELS DE LA COMPÉTITION';
+        os.doc_phase = document.getElementById('optOffDocPhase').value.trim();
+        os.footer_note = document.getElementById('optOffFooterNote').value.trim();
+        os.show_code = document.getElementById('optOffShowCode').checked;
+        os.show_club = document.getElementById('optOffShowClub').checked;
+        os.show_departs = document.getElementById('optOffShowDeparts').checked;
 
         markDirty();
     }
@@ -389,6 +491,15 @@
             return;
         }
 
+        const renderedDepIds = [];
+        sections.forEach(function (sec) {
+            sec.blocks.forEach(function (b) { if (b.id) renderedDepIds.push(b.id); });
+        });
+        const showOffInProg = !!s.show_officials_in_programme && (state.officials || []).length > 0;
+        if (showOffInProg && s.officials_in_prog_pos === 'top') {
+            html += renderGlobalOfficialsPreviewHtml(renderedDepIds, theme, s);
+        }
+
         sections.forEach(function (sec) {
             html += '<div class="pp-pv-day" style="background:' + theme.primary + '">' + esc(sec.day.label || sec.day.date) + '</div>';
             const useTwoCols = (s.columns === 2 && sec.blocks.length > 1);
@@ -396,11 +507,19 @@
 
             sec.blocks.forEach(function (blk) {
                 html += '<div>';
-                if (blk.name) {
+                const offDepLine = (showOffInProg && s.officials_in_prog_pos === 'depart')
+                    ? buildOfficialsInlineText(blk.id ? [blk.id] : renderedDepIds, s)
+                    : '';
+                if (blk.name || offDepLine) {
                     html += '<div class="pp-pv-dep-head" style="background:' + theme.soft + ';border-left-color:' + theme.primary + '">';
-                    html += '  <div class="pp-pv-dep-name" style="color:' + theme.primary + '">' + esc(blk.name) + (blk.subtitle ? ' <span style="font-weight:400;color:#475569">— ' + esc(blk.subtitle) + '</span>' : '') + '</div>';
+                    if (blk.name) {
+                        html += '  <div class="pp-pv-dep-name" style="color:' + theme.primary + '">' + esc(blk.name) + (blk.subtitle ? ' <span style="font-weight:400;color:#475569">— ' + esc(blk.subtitle) + '</span>' : '') + '</div>';
+                    }
                     if (s.show_categories && blk.categories) {
                         html += '  <div class="pp-pv-dep-cats"><strong>Catégories :</strong> ' + esc(blk.categories) + '</div>';
+                    }
+                    if (offDepLine) {
+                        html += '  <div class="pp-pv-off-strip">' + esc(offDepLine) + '</div>';
                     }
                     html += '</div>';
                 }
@@ -526,6 +645,10 @@
             html += '</div>';
         });
 
+        if (showOffInProg && s.officials_in_prog_pos === 'bottom') {
+            html += renderGlobalOfficialsPreviewHtml(renderedDepIds, theme, s);
+        }
+
         if (s.footer_note) {
             html += '<div class="pp-pv-foot">' + esc(s.footer_note) + '</div>';
         }
@@ -580,10 +703,13 @@
         return it.time_start;
     }
 
-    function submitPdf(targetName, download) {
+    function submitPdf(targetName, download, url, onlyGroup) {
         const form = document.getElementById('ppPdfPostForm');
+        form.action = url || BOOT.pdfUrl;
         document.getElementById('ppPdfPayload').value = JSON.stringify(state);
         document.getElementById('ppPdfDownload').value = download ? '1' : '0';
+        const ogEl = document.getElementById('ppPdfOnlyGroup');
+        if (ogEl) ogEl.value = onlyGroup || '';
         form.target = targetName;
         form.submit();
     }
@@ -659,9 +785,374 @@
             setStatus('Enregistré (' + (state.updated_at || '').slice(11, 16) + ')', 'saved');
             bindSettingsToUI();
             renderEditor();
+            renderOfficialsEditor();
         } catch (err) {
             setStatus('Erreur : ' + err.message, 'dirty');
             alert('Impossible d’enregistrer : ' + err.message);
+        }
+    }
+
+    // =========================================================================
+    // OFFICIELS : ÉDITEUR, AFFECTATION PAR DÉPART & APERÇU
+    // =========================================================================
+    function formatOfficialNameJs(of, showCode, showClub) {
+        let n = ((of.family_name || '').trim().toUpperCase() + ' ' + (of.given_name || '').trim()).trim();
+        const ex = [];
+        if (showCode && (of.code || '').trim()) ex.push(of.code.trim());
+        if (showClub && (of.club || '').trim()) ex.push(of.club.trim());
+        if (ex.length) n += ' (' + ex.join(' — ') + ')';
+        return n;
+    }
+
+    function filterOfficialsForDepartsJs(departIds) {
+        return (state.officials || []).filter(function (of) {
+            if (!(of.family_name || '').trim() && !(of.given_name || '').trim()) return false;
+            if (of.all_departs || !Array.isArray(of.depart_ids) || of.depart_ids.length === 0) return true;
+            return departIds.some(function (did) { return of.depart_ids.indexOf(did) !== -1; });
+        });
+    }
+
+    function sortOfficialsArray(list) {
+        const typeOrder = {};
+        OFFICIAL_TYPES.forEach(function (t) { typeOrder[t.id] = t.order || 999; });
+        return list.slice().sort(function (a, b) {
+            const ga = (OFFICIAL_GROUPS[a.group_key] && OFFICIAL_GROUPS[a.group_key].order) || 99;
+            const gb = (OFFICIAL_GROUPS[b.group_key] && OFFICIAL_GROUPS[b.group_key].order) || 99;
+            if (ga !== gb) return ga - gb;
+            const ta = typeOrder[a.type_id] || 999;
+            const tb = typeOrder[b.type_id] || 999;
+            if (ta !== tb) return ta - tb;
+            return ((a.family_name || '') + ' ' + (a.given_name || '')).localeCompare((b.family_name || '') + ' ' + (b.given_name || ''), 'fr');
+        });
+    }
+
+    function buildOfficialsSummaryLinesJs(list, s) {
+        const sorted = sortOfficialsArray(list);
+        const byKey = {};
+        const order = [];
+        const byGroup = s.officials_in_prog_group === 'group';
+        sorted.forEach(function (of) {
+            const lbl = byGroup ? ((OFFICIAL_GROUPS[of.group_key] && OFFICIAL_GROUPS[of.group_key].label) || 'Officiels') : (of.type_label || 'Officiel');
+            let nm = formatOfficialNameJs(of, !!s.officials_in_prog_code, !!s.officials_in_prog_club);
+            if (byGroup && of.type_label) nm += ' [' + of.type_label + ']';
+            if (!byKey[lbl]) { byKey[lbl] = []; order.push(lbl); }
+            byKey[lbl].push(nm);
+        });
+        return order.map(function (lbl) { return { label: lbl, names: byKey[lbl].join(', ') }; });
+    }
+
+    function filterOfficialsForProgrammeJs(list) {
+        const allowed = Array.isArray(state.settings.officials_in_prog_types)
+            ? state.settings.officials_in_prog_types.map(function (n) { return parseInt(n, 10); })
+            : DEFAULT_PROG_OFF_TYPES;
+        if (!allowed.length) return [];
+        return list.filter(function (of) {
+            return allowed.indexOf(parseInt(of.type_id, 10)) !== -1;
+        });
+    }
+
+    function renderOffInProgTypePills() {
+        const wrap = document.getElementById('ppOffInProgTypePills');
+        if (!wrap) return;
+        const selected = Array.isArray(state.settings.officials_in_prog_types)
+            ? state.settings.officials_in_prog_types.map(function (n) { return parseInt(n, 10); })
+            : DEFAULT_PROG_OFF_TYPES;
+
+        // Afficher prioritairement les fonctions présentes parmi les officiels de la compétition
+        const presentIds = {};
+        (state.officials || []).forEach(function (of) {
+            if ((of.family_name || '').trim() || (of.given_name || '').trim()) {
+                presentIds[parseInt(of.type_id, 10)] = true;
+            }
+        });
+        let typesToShow = OFFICIAL_TYPES.filter(function (t) { return !!presentIds[parseInt(t.id, 10)]; });
+        if (!typesToShow.length) {
+            // Aucun officiel encore saisi : afficher les principales fonctions par défaut
+            typesToShow = OFFICIAL_TYPES.filter(function (t) {
+                return DEFAULT_PROG_OFF_TYPES.indexOf(parseInt(t.id, 10)) !== -1 || t.group === 'dos' || t.group === 'jury';
+            });
+        }
+
+        let html = '';
+        typesToShow.forEach(function (t) {
+            const tid = parseInt(t.id, 10);
+            const active = selected.indexOf(tid) !== -1;
+            html += '<button type="button" class="pp-dep-pill js-off-prog-type' + (active ? ' active' : '') + '" data-type-id="' + tid + '">' + esc(t.label) + '</button>';
+        });
+        wrap.innerHTML = html || '<span style="font-size:11px;color:#64748b">Aucune fonction disponible</span>';
+    }
+
+    function buildOfficialsInlineText(depIds, s) {
+        const list = filterOfficialsForProgrammeJs(filterOfficialsForDepartsJs(depIds));
+        const lines = buildOfficialsSummaryLinesJs(list, s);
+        if (!lines.length) return '';
+        return lines.map(function (l) { return l.label + ' : ' + l.names; }).join(' · ');
+    }
+
+    function renderGlobalOfficialsPreviewHtml(depIds, theme, s) {
+        const list = filterOfficialsForProgrammeJs(filterOfficialsForDepartsJs(depIds));
+        const lines = buildOfficialsSummaryLinesJs(list, s);
+        if (!lines.length) return '';
+        let h = '<div class="pp-pv-dep-head" style="background:' + theme.soft + ';border-left-color:' + theme.primary + ';margin:8px 0">';
+        h += '<div class="pp-pv-dep-name" style="color:' + theme.primary + ';margin-bottom:4px">Officiels de la compétition</div>';
+        lines.forEach(function (ln) {
+            h += '<div style="font-size:10.5px;margin-top:2px"><strong>' + esc(ln.label) + ' :</strong> ' + esc(ln.names) + '</div>';
+        });
+        h += '</div>';
+        return h;
+    }
+
+    function buildOfficialTypeOptionsHtml(selectedId) {
+        const byGrp = {};
+        OFFICIAL_TYPES.forEach(function (t) {
+            if (!byGrp[t.group]) byGrp[t.group] = [];
+            byGrp[t.group].push(t);
+        });
+        let html = '';
+        Object.keys(OFFICIAL_GROUPS).forEach(function (gk) {
+            const grp = OFFICIAL_GROUPS[gk];
+            const list = byGrp[gk] || [];
+            if (!list.length) return;
+            html += '<optgroup label="' + esc(grp.label) + '">';
+            list.forEach(function (t) {
+                html += '<option value="' + esc(t.id) + '"' + (parseInt(selectedId, 10) === parseInt(t.id, 10) ? ' selected' : '') + '>' + esc(t.label) + '</option>';
+            });
+            html += '</optgroup>';
+        });
+        return html;
+    }
+
+    function renderOfficialsEditor() {
+        const container = document.getElementById('ppOfficialsContainer');
+        if (!container) return;
+        updateOfficialsBadge();
+
+        const officials = state.officials || [];
+        const allDeparts = getAllDepartsFlat();
+
+        if (officials.length === 0) {
+            container.innerHTML = '<div class="pp-empty-hint">Aucun officiel renseigné. Cliquez sur <strong>Importer depuis Ianseo</strong> (table <em>ManStaffField</em>) ou sur <strong>+ Ajouter un officiel</strong>.</div>';
+            if (activePane === 'officials') renderOfficialsPreview();
+            return;
+        }
+
+        let html = '';
+        officials.forEach(function (of, idx) {
+            const grp = OFFICIAL_GROUPS[of.group_key] || { color: '#1b4965' };
+            const isAll = !!of.all_departs || !Array.isArray(of.depart_ids) || of.depart_ids.length === 0;
+            html += '<div class="pp-off-card" draggable="true" data-off-idx="' + idx + '" style="border-left-color:' + grp.color + '">';
+            html += '  <div class="pp-drag-handle" title="Glisser-déposer pour réordonner">⋮⋮</div>';
+            html += '  <div class="pp-off-fields">';
+            html += '    <div class="pp-off-row1">';
+            html += '      <input type="text" class="pp-input js-off-field" data-field="family_name" value="' + esc(of.family_name) + '" placeholder="NOM">';
+            html += '      <input type="text" class="pp-input js-off-field" data-field="given_name" value="' + esc(of.given_name) + '" placeholder="Prénom">';
+            html += '      <input type="text" class="pp-input js-off-field" data-field="code" value="' + esc(of.code) + '" placeholder="N° licence (opt.)">';
+            html += '      <input type="text" class="pp-input js-off-field" data-field="club" value="' + esc(of.club) + '" placeholder="Club / Comité (opt.)">';
+            html += '    </div>';
+            html += '    <div class="pp-off-row2">';
+            html += '      <select class="pp-select js-off-field" data-field="type_id">' + buildOfficialTypeOptionsHtml(of.type_id) + '</select>';
+            html += '      <input type="text" class="pp-input js-off-field" data-field="note" value="' + esc(of.note) + '" placeholder="Remarque / rôle complémentaire (optionnel)">';
+            html += '    </div>';
+            html += '    <div class="pp-off-departs">';
+            html += '      <span class="pp-off-dep-label">Départs :</span>';
+            html += '      <button type="button" class="pp-dep-pill all-pill js-off-dep' + (isAll ? ' active' : '') + '" data-dep-id="__ALL__">Tous les départs</button>';
+            allDeparts.forEach(function (dep) {
+                const active = !isAll && Array.isArray(of.depart_ids) && of.depart_ids.indexOf(dep.id) !== -1;
+                html += '      <button type="button" class="pp-dep-pill js-off-dep' + (active ? ' active' : '') + '" data-dep-id="' + esc(dep.id) + '">' + esc(dep.name) + '</button>';
+            });
+            html += '    </div>';
+            html += '  </div>';
+            html += '  <div class="pp-item-actions">';
+            html += '    <button type="button" class="pp-icon-btn js-dup-off" title="Dupliquer">⧉</button>';
+            html += '    <button type="button" class="pp-icon-btn del js-del-off" title="Supprimer">✕</button>';
+            html += '  </div>';
+            html += '</div>';
+        });
+
+        container.innerHTML = html;
+        if (activePane === 'officials') renderOfficialsPreview();
+    }
+
+    function renderOfficialsPreview(immediatePdf) {
+        if (activeOffPreviewTab === 'pdf') {
+            if (immediatePdf) refreshOfficialsPdfPreview();
+            else scheduleOfficialsPdfPreview();
+            return;
+        }
+        const wrap = document.getElementById('ppOffPreviewHtml');
+        if (!wrap) return;
+
+        const os = state.officials_settings || {};
+        const theme = THEMES[state.settings.theme] || THEMES.navy || { primary: '#1b4965', soft: '#edf4f8', border: '#bdd3e0' };
+        const departsList = getAllDepartsFlat();
+        const departsById = {};
+        departsList.forEach(function (d) { departsById[d.id] = d; });
+
+        let list = (state.officials || []).filter(function (o) {
+            return (o.family_name || '').trim() || (o.given_name || '').trim();
+        });
+        if (os.scope === 'depart' && os.scope_depart) {
+            list = filterOfficialsForDepartsJs([os.scope_depart]);
+        }
+        list = sortOfficialsArray(list);
+
+        wrap.className = 'pp-preview-html' + (os.density === 'compact' ? ' pp-compact-pv' : '');
+        let html = '';
+        html += '<div class="pp-pv-sheet-meta">';
+        html += '  <span>' + esc(CONTEXT.where || '') + ' · ' + esc(CONTEXT.name || '') + '</span>';
+        html += '  <span>' + (os.orientation === 'L' ? 'Paysage A4' : 'Portrait A4') + (os.columns === 2 ? ' · 2 col.' : '') + '</span>';
+        html += '</div>';
+        html += '<div class="pp-pv-doc-title">' + esc((os.doc_title || 'OFFICIELS DE LA COMPÉTITION').toUpperCase()) + '</div>';
+
+        if (!list.length) {
+            html += '<div class="pp-empty-hint">Aucun officiel à afficher pour ce périmètre.</div>';
+            wrap.innerHTML = html;
+            return;
+        }
+
+        function formatDepNames(of) {
+            if (of.all_departs || !Array.isArray(of.depart_ids) || !of.depart_ids.length) return 'Tous les départs';
+            const ns = of.depart_ids.map(function (id) { return departsById[id] ? departsById[id].name : ''; }).filter(Boolean);
+            return ns.length ? ns.join(', ') : 'Tous les départs';
+        }
+
+        function renderRoleTable(subList, showDepCol) {
+            const byRole = {};
+            const order = [];
+            subList.forEach(function (of) {
+                const k = of.group_key + '|' + of.type_label;
+                if (!byRole[k]) { byRole[k] = { role: of.type_label, group_key: of.group_key, items: [] }; order.push(k); }
+                byRole[k].items.push(of);
+            });
+            let t = '<table class="pp-pv-table"><thead><tr><th style="width:36%">Fonction</th><th>Officiel</th>';
+            if (showDepCol) t += '<th style="width:28%">Départ(s)</th>';
+            t += '</tr></thead><tbody>';
+            order.forEach(function (k) {
+                const r = byRole[k];
+                const g = OFFICIAL_GROUPS[r.group_key] || { color: theme.primary };
+                t += '<tr>';
+                t += '  <td style="font-weight:700;color:' + theme.primary + ';border-left:3px solid ' + g.color + '">' + esc(r.role) + '</td>';
+                t += '  <td>';
+                r.items.forEach(function (of) {
+                    t += '<div>' + esc(formatOfficialNameJs(of, os.show_code !== false, !!os.show_club)) + '</div>';
+                    if (of.note) t += '<div class="pp-pv-sub" style="font-style:italic">' + esc(of.note) + '</div>';
+                });
+                t += '  </td>';
+                if (showDepCol) {
+                    t += '  <td style="font-size:10.5px;color:#475569">';
+                    r.items.forEach(function (of) { t += '<div>' + esc(formatDepNames(of)) + '</div>'; });
+                    t += '  </td>';
+                }
+                t += '</tr>';
+            });
+            t += '</tbody></table>';
+            return t;
+        }
+
+        const showDepCol = (os.show_departs !== false) && os.group_by !== 'depart' && os.scope !== 'depart';
+        const useTwo = (os.columns === 2 && os.scope !== 'depart_split');
+
+        if (os.group_by === 'depart' || os.scope === 'depart_split') {
+            const targets = (os.scope === 'depart' && os.scope_depart && departsById[os.scope_depart])
+                ? [departsById[os.scope_depart]]
+                : (departsList.length ? departsList : [{ id: 'ALL', name: 'Compétition complète', day_label: '' }]);
+            html += '<div class="' + (useTwo && targets.length > 1 ? 'pp-pv-cols-2' : '') + '">';
+            targets.forEach(function (dep) {
+                const sub = dep.id === 'ALL' ? list : filterOfficialsForDepartsJs([dep.id]);
+                if (!sub.length) return;
+                html += '<div>';
+                html += '<div class="pp-pv-day" style="background:' + theme.primary + '">' + esc(dep.name) + (dep.day_label ? ' <span style="font-weight:400;opacity:0.85;float:right">' + esc(dep.day_label) + '</span>' : '') + '</div>';
+                html += renderRoleTable(sortOfficialsArray(sub), false);
+                html += '</div>';
+            });
+            html += '</div>';
+        } else if (os.group_by === 'role') {
+            html += renderRoleTable(list, showDepCol);
+        } else {
+            const activeGroups = Object.keys(OFFICIAL_GROUPS).filter(function (gk) {
+                return list.some(function (o) { return o.group_key === gk; });
+            });
+            html += '<div class="' + (useTwo && activeGroups.length > 1 ? 'pp-pv-cols-2' : '') + '">';
+            activeGroups.forEach(function (gk) {
+                const g = OFFICIAL_GROUPS[gk];
+                const sub = list.filter(function (o) { return o.group_key === gk; });
+                html += '<div>';
+                html += '<div class="pp-pv-day" style="background:' + g.color + '">' + esc(g.label) + '</div>';
+                html += renderRoleTable(sub, showDepCol);
+                html += '</div>';
+            });
+            html += '</div>';
+        }
+
+        if (os.footer_note) {
+            html += '<div class="pp-pv-foot">' + esc(os.footer_note) + '</div>';
+        }
+        wrap.innerHTML = html;
+    }
+
+    function scheduleOfficialsPdfPreview() {
+        if (offPdfDebounceTimer) clearTimeout(offPdfDebounceTimer);
+        const barMsg = document.getElementById('ppOffPdfStatusText');
+        if (barMsg) barMsg.textContent = 'Modifications en cours… actualisation automatique';
+        offPdfDebounceTimer = setTimeout(function () {
+            offPdfDebounceTimer = null;
+            refreshOfficialsPdfPreview();
+        }, 850);
+    }
+
+    async function refreshOfficialsPdfPreview() {
+        if (offPdfDebounceTimer) {
+            clearTimeout(offPdfDebounceTimer);
+            offPdfDebounceTimer = null;
+        }
+        const iframe = document.getElementById('ppOffPdfFrame');
+        if (!iframe) return;
+        const barMsg = document.getElementById('ppOffPdfStatusText');
+        if (offPdfAbortCtrl) {
+            try { offPdfAbortCtrl.abort(); } catch (e) {}
+        }
+        offPdfAbortCtrl = new AbortController();
+        if (barMsg) barMsg.textContent = 'Génération de l’aperçu PDF Officiels…';
+        try {
+            const fd = new FormData();
+            fd.append('payload', JSON.stringify(state));
+            fd.append('download', '0');
+            const res = await fetch(BOOT.pdfOfficialsUrl, { method: 'POST', body: fd, signal: offPdfAbortCtrl.signal });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const blob = await res.blob();
+            if (offPdfBlobUrl) URL.revokeObjectURL(offPdfBlobUrl);
+            offPdfBlobUrl = URL.createObjectURL(blob);
+            iframe.src = offPdfBlobUrl;
+            if (barMsg) barMsg.textContent = 'Rendu exact généré par TCPDF / En-tête officiel Ianseo';
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (barMsg) barMsg.textContent = 'Erreur aperçu PDF : ' + (err ? err.message : 'inconnue');
+        }
+    }
+
+    async function importOfficials(mergeMode) {
+        if (!mergeMode && state.officials && state.officials.length > 0) {
+            if (!confirm('Remplacer la liste actuelle d’officiels par ceux de Tournament/ManStaffField.php ?')) return;
+        }
+        try {
+            setStatus('Import des officiels…', '');
+            const resp = await apiCall('import_officials', {});
+            const incoming = resp.officials || [];
+            if (incoming.length === 0) {
+                alert('Aucun officiel trouvé dans Ianseo (Tournament/ManStaffField.php) pour cette compétition.');
+                setStatus('Aucun officiel trouvé dans Ianseo', '');
+                return;
+            }
+            if (mergeMode) {
+                incoming.forEach(function (of) { state.officials.push(of); });
+            } else {
+                state.officials = incoming;
+            }
+            renderOfficialsEditor();
+            markDirty();
+            setStatus(incoming.length + ' officiel(s) importé(s) (pensez à enregistrer)', 'dirty');
+        } catch (err) {
+            alert('Erreur lors de l’import des officiels : ' + err.message);
         }
     }
 
@@ -679,7 +1170,9 @@
             const resp = await apiCall('import_native', {
                 duel_mode: duelMode,
                 include_warmups: includeWarmups,
-                settings: state.settings
+                settings: state.settings,
+                officials: state.officials,
+                officials_settings: state.officials_settings
             });
             if (mergeMode) {
                 (resp.data.days || []).forEach(function (impDay) {
@@ -1129,7 +1622,8 @@
             'optScope', 'optScopeDay', 'optScopeDepart', 'optStyle', 'optOrientation',
             'optDensity', 'optColumns', 'optGroupBy', 'optTheme', 'optDocTitle',
             'optDocPhase', 'optFooterNote', 'optShowEndTime', 'optShowDuration',
-            'optShowBadges', 'optShowCategories', 'optPageBreakDay', 'optPageBreakDepart'
+            'optShowBadges', 'optShowCategories', 'optPageBreakDay', 'optPageBreakDepart',
+            'optShowOffInProg', 'optOffInProgPos', 'optOffInProgGroup', 'optOffInProgCode', 'optOffInProgClub'
         ];
         settingIds.forEach(function (id) {
             const el = document.getElementById(id);
@@ -1139,6 +1633,186 @@
                 el.addEventListener('input', readSettingsFromUI);
             }
         });
+
+        // Main workspace tabs (Programme / Officiels)
+        document.querySelectorAll('.pp-main-tab[data-pane]').forEach(function (tab) {
+            tab.addEventListener('click', function () {
+                document.querySelectorAll('.pp-main-tab').forEach(function (t) { t.classList.remove('active'); });
+                tab.classList.add('active');
+                activePane = tab.dataset.pane;
+                document.getElementById('ppPaneProgramme').style.display = activePane === 'programme' ? '' : 'none';
+                document.getElementById('ppPaneOfficials').style.display = activePane === 'officials' ? '' : 'none';
+                if (activePane === 'officials') {
+                    renderOfficialsEditor();
+                    renderOfficialsPreview(true);
+                } else {
+                    renderPreview(true);
+                }
+            });
+        });
+
+        // Officials toolbar & buttons
+        document.getElementById('btnImportOfficials').addEventListener('click', function () { importOfficials(false); });
+        document.getElementById('btnMergeOfficials').addEventListener('click', function () { importOfficials(true); });
+        document.getElementById('btnOpenOffPdf').addEventListener('click', function () { submitPdf('_blank', false, BOOT.pdfOfficialsUrl, ''); });
+        document.getElementById('btnOpenJuryPdf').addEventListener('click', function () { submitPdf('_blank', false, BOOT.pdfOfficialsUrl, 'jury'); });
+        document.getElementById('btnDownloadOffPdf').addEventListener('click', function () { submitPdf('_blank', true, BOOT.pdfOfficialsUrl, ''); });
+        document.getElementById('btnAddOfficial').addEventListener('click', function () {
+            const defType = OFFICIAL_TYPES[0] || { id: 1, label: 'Arbitre', group: 'judge' };
+            state.officials.push({
+                id: uid('off'),
+                family_name: '',
+                given_name: '',
+                code: '',
+                club: '',
+                type_id: defType.id,
+                type_label: defType.label,
+                group_key: defType.group,
+                all_departs: true,
+                depart_ids: [],
+                note: ''
+            });
+            renderOfficialsEditor();
+            markDirty();
+        });
+        document.getElementById('btnOfficialsAllDep').addEventListener('click', function () {
+            (state.officials || []).forEach(function (o) { o.all_departs = true; o.depart_ids = []; });
+            renderOfficialsEditor();
+            markDirty();
+        });
+        document.getElementById('btnSortOfficials').addEventListener('click', function () {
+            state.officials = sortOfficialsArray(state.officials || []);
+            renderOfficialsEditor();
+            markDirty();
+        });
+
+        // Officials editor delegation
+        const offEl = document.getElementById('ppOfficialsContainer');
+        offEl.addEventListener('input', function (e) {
+            const el = e.target;
+            if (!el.classList.contains('js-off-field') || el.tagName === 'SELECT') return;
+            const idx = parseInt(el.closest('.pp-off-card').dataset.offIdx, 10);
+            state.officials[idx][el.dataset.field] = el.value;
+            markDirty();
+        });
+        offEl.addEventListener('change', function (e) {
+            const el = e.target;
+            if (!el.classList.contains('js-off-field') || el.tagName !== 'SELECT') return;
+            const card = el.closest('.pp-off-card');
+            const idx = parseInt(card.dataset.offIdx, 10);
+            const tid = parseInt(el.value, 10);
+            const tInfo = OFFICIAL_TYPES.find(function (t) { return parseInt(t.id, 10) === tid; });
+            state.officials[idx].type_id = tid;
+            if (tInfo) {
+                state.officials[idx].type_label = tInfo.label;
+                state.officials[idx].group_key = tInfo.group;
+                const grp = OFFICIAL_GROUPS[tInfo.group];
+                if (grp) card.style.borderLeftColor = grp.color;
+            }
+            markDirty();
+        });
+        offEl.addEventListener('click', function (e) {
+            const btn = e.target.closest('button');
+            if (!btn) return;
+            const card = btn.closest('.pp-off-card');
+            if (!card) return;
+            const idx = parseInt(card.dataset.offIdx, 10);
+            const of = state.officials[idx];
+
+            if (btn.classList.contains('js-off-dep')) {
+                const did = btn.dataset.depId;
+                if (did === '__ALL__') {
+                    of.all_departs = true;
+                    of.depart_ids = [];
+                } else {
+                    if (of.all_departs) {
+                        of.all_departs = false;
+                        of.depart_ids = [did];
+                    } else {
+                        const pos = (of.depart_ids || []).indexOf(did);
+                        if (pos >= 0) of.depart_ids.splice(pos, 1);
+                        else of.depart_ids.push(did);
+                        if (!of.depart_ids.length) of.all_departs = true;
+                    }
+                }
+                renderOfficialsEditor();
+                markDirty();
+            } else if (btn.classList.contains('js-dup-off')) {
+                const clone = JSON.parse(JSON.stringify(of));
+                clone.id = uid('off');
+                state.officials.splice(idx + 1, 0, clone);
+                renderOfficialsEditor();
+                markDirty();
+            } else if (btn.classList.contains('js-del-off')) {
+                state.officials.splice(idx, 1);
+                renderOfficialsEditor();
+                markDirty();
+            }
+        });
+
+        // Drag & drop for officials
+        offEl.addEventListener('dragstart', function (e) {
+            const card = e.target.closest('.pp-off-card');
+            if (!card) return;
+            dragOffIdx = parseInt(card.dataset.offIdx, 10);
+            card.classList.add('pp-dragging');
+            e.dataTransfer.effectAllowed = 'move';
+        });
+        offEl.addEventListener('dragend', function () {
+            dragOffIdx = null;
+            offEl.querySelectorAll('.pp-dragging, .pp-drag-over').forEach(function (el) {
+                el.classList.remove('pp-dragging', 'pp-drag-over');
+            });
+        });
+        offEl.addEventListener('dragover', function (e) {
+            if (dragOffIdx === null) return;
+            const card = e.target.closest('.pp-off-card');
+            if (!card) return;
+            e.preventDefault();
+            offEl.querySelectorAll('.pp-drag-over').forEach(function (el) { el.classList.remove('pp-drag-over'); });
+            card.classList.add('pp-drag-over');
+        });
+        offEl.addEventListener('drop', function (e) {
+            if (dragOffIdx === null) return;
+            const card = e.target.closest('.pp-off-card');
+            if (!card) return;
+            e.preventDefault();
+            let targetIdx = parseInt(card.dataset.offIdx, 10);
+            const moved = state.officials.splice(dragOffIdx, 1)[0];
+            if (dragOffIdx < targetIdx) targetIdx = Math.max(0, targetIdx - 1);
+            state.officials.splice(targetIdx, 0, moved);
+            dragOffIdx = null;
+            renderOfficialsEditor();
+            markDirty();
+        });
+
+        // Officials PDF settings controls
+        const offSettingIds = [
+            'optOffGroupBy', 'optOffScope', 'optOffScopeDepart', 'optOffOrientation',
+            'optOffDensity', 'optOffColumns', 'optOffDocTitle', 'optOffDocPhase',
+            'optOffFooterNote', 'optOffShowCode', 'optOffShowClub', 'optOffShowDeparts'
+        ];
+        offSettingIds.forEach(function (id) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('change', readOfficialsSettingsFromUI);
+            if (el.tagName === 'INPUT' && el.type === 'text') {
+                el.addEventListener('input', readOfficialsSettingsFromUI);
+            }
+        });
+
+        // Officials preview tabs
+        document.querySelectorAll('.pp-tab[data-off-tab]').forEach(function (tab) {
+            tab.addEventListener('click', function () {
+                document.querySelectorAll('.pp-tab[data-off-tab]').forEach(function (t) { t.classList.remove('active'); });
+                tab.classList.add('active');
+                activeOffPreviewTab = tab.dataset.offTab;
+                document.getElementById('ppOffPreviewHtml').style.display = activeOffPreviewTab === 'html' ? '' : 'none';
+                document.getElementById('ppOffPreviewPdfWrap').style.display = activeOffPreviewTab === 'pdf' ? '' : 'none';
+                renderOfficialsPreview(true);
+            });
+        });
+        document.getElementById('btnRefreshOffPdf').addEventListener('click', refreshOfficialsPdfPreview);
 
         // Quick layout presets
         document.querySelectorAll('.pp-chip[data-preset]').forEach(function (chip) {
@@ -1161,10 +1835,10 @@
             });
         });
 
-        // Preview tabs
+        // Preview tabs (Programme)
         document.querySelectorAll('.pp-tab[data-tab]').forEach(function (tab) {
             tab.addEventListener('click', function () {
-                document.querySelectorAll('.pp-tab').forEach(function (t) { t.classList.remove('active'); });
+                document.querySelectorAll('.pp-tab[data-tab]').forEach(function (t) { t.classList.remove('active'); });
                 tab.classList.add('active');
                 activePreviewTab = tab.dataset.tab;
                 document.getElementById('ppPreviewHtml').style.display = activePreviewTab === 'html' ? '' : 'none';
@@ -1174,6 +1848,59 @@
         });
 
         document.getElementById('btnRefreshPdf').addEventListener('click', refreshPdfPreview);
+
+        // Programme officials role filter pills & shortcuts
+        const pillsWrap = document.getElementById('ppOffInProgTypePills');
+        if (pillsWrap) {
+            pillsWrap.addEventListener('click', function (e) {
+                const btn = e.target.closest('.js-off-prog-type');
+                if (!btn) return;
+                const tid = parseInt(btn.dataset.typeId, 10);
+                if (!Array.isArray(state.settings.officials_in_prog_types)) {
+                    state.settings.officials_in_prog_types = DEFAULT_PROG_OFF_TYPES.slice();
+                }
+                const arr = state.settings.officials_in_prog_types;
+                const pos = arr.indexOf(tid);
+                if (pos >= 0) arr.splice(pos, 1);
+                else arr.push(tid);
+                renderOffInProgTypePills();
+                markDirty();
+            });
+        }
+        const btnDef = document.getElementById('btnOffProgDef');
+        if (btnDef) {
+            btnDef.addEventListener('click', function () {
+                state.settings.officials_in_prog_types = DEFAULT_PROG_OFF_TYPES.slice();
+                renderOffInProgTypePills();
+                markDirty();
+            });
+        }
+        const btnAll = document.getElementById('btnOffProgAll');
+        if (btnAll) {
+            btnAll.addEventListener('click', function () {
+                state.settings.officials_in_prog_types = OFFICIAL_TYPES.map(function (t) { return parseInt(t.id, 10); });
+                renderOffInProgTypePills();
+                markDirty();
+            });
+        }
+        const btnNone = document.getElementById('btnOffProgNone');
+        if (btnNone) {
+            btnNone.addEventListener('click', function () {
+                state.settings.officials_in_prog_types = [];
+                renderOffInProgTypePills();
+                markDirty();
+            });
+        }
+
+        // Collapsible settings cards (to keep Preview always visible)
+        document.querySelectorAll('.js-toggle-card').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const card = document.getElementById(btn.dataset.target);
+                if (!card) return;
+                const collapsed = card.classList.toggle('is-collapsed');
+                btn.textContent = collapsed ? '▸ Déplier' : '▾ Replier';
+            });
+        });
 
         // Warn before leaving if dirty
         window.addEventListener('beforeunload', function (e) {
@@ -1211,5 +1938,6 @@
     // Init
     bindSettingsToUI();
     renderEditor();
+    renderOfficialsEditor();
     attachEvents();
 })();
