@@ -1167,12 +1167,19 @@
         }
         try {
             setStatus('Import en cours…', '');
+            const oldDeparts = [];
+            (state.days || []).forEach(function (d) {
+                (d.departs || []).forEach(function (dep) {
+                    oldDeparts.push({ id: dep.id, name: dep.name || '', session_order: dep.session_order || 0 });
+                });
+            });
             const resp = await apiCall('import_native', {
                 duel_mode: duelMode,
                 include_warmups: includeWarmups,
                 settings: state.settings,
                 officials: state.officials,
-                officials_settings: state.officials_settings
+                officials_settings: state.officials_settings,
+                old_departs: oldDeparts
             });
             if (mergeMode) {
                 (resp.data.days || []).forEach(function (impDay) {
@@ -1190,6 +1197,7 @@
             }
             bindSettingsToUI();
             renderEditor();
+            renderOfficialsEditor();
             markDirty();
             setStatus(mergeMode ? 'Programme natif fusionné (pensez à enregistrer)' : 'Programme natif importé (pensez à enregistrer)', 'dirty');
         } catch (err) {

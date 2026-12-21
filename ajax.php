@@ -76,15 +76,36 @@ try {
             $preserveOffSettings = is_array($payload) && isset($payload['officials_settings']) && is_array($payload['officials_settings'])
                 ? $payload['officials_settings']
                 : null;
+            $oldDeparts = is_array($payload) && isset($payload['old_departs']) && is_array($payload['old_departs'])
+                ? $payload['old_departs']
+                : array();
 
             $imported = pp_import_native_schedule($tourId, $duelMode, $includeWarmups);
+            $depRemap = !empty($oldDeparts) ? pp_build_depart_remap($oldDeparts, $imported['days']) : array();
+
             if ($preserveSettings !== null) {
+                if (!empty($preserveSettings['scope_depart']) && isset($depRemap[$preserveSettings['scope_depart']])) {
+                    $preserveSettings['scope_depart'] = $depRemap[$preserveSettings['scope_depart']];
+                }
                 $imported['settings'] = array_merge($imported['settings'], $preserveSettings);
             }
             if ($preserveOffSettings !== null) {
+                if (!empty($preserveOffSettings['scope_depart']) && isset($depRemap[$preserveOffSettings['scope_depart']])) {
+                    $preserveOffSettings['scope_depart'] = $depRemap[$preserveOffSettings['scope_depart']];
+                }
                 $imported['officials_settings'] = array_merge($imported['officials_settings'], $preserveOffSettings);
             }
             if ($preserveOfficials !== null && !empty($preserveOfficials)) {
+                foreach ($preserveOfficials as &$of) {
+                    if (is_array($of) && empty($of['all_departs']) && !empty($of['depart_ids']) && is_array($of['depart_ids'])) {
+                        $mapped = array();
+                        foreach ($of['depart_ids'] as $did) {
+                            $mapped[] = isset($depRemap[$did]) ? $depRemap[$did] : $did;
+                        }
+                        $of['depart_ids'] = array_values(array_unique($mapped));
+                    }
+                }
+                unset($of);
                 $imported['officials'] = $preserveOfficials;
             }
             $imported = pp_normalize_data($imported, $tourId);

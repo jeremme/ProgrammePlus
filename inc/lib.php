@@ -500,6 +500,14 @@ function pp_normalize_data($raw, $tourId = 0) {
         }
     }
 
+    // Collecter les IDs de départs valides présents dans le programme
+    $validDepartIds = array();
+    foreach ($days as $d) {
+        foreach ($d['departs'] as $dep) {
+            $validDepartIds[$dep['id']] = true;
+        }
+    }
+
     // Normalisation de la liste des officiels
     $offTypes = pp_get_official_types();
     $validGroups = pp_official_groups();
@@ -519,11 +527,17 @@ function pp_normalize_data($raw, $tourId = 0) {
             if (!empty($of['depart_ids']) && is_array($of['depart_ids'])) {
                 foreach ($of['depart_ids'] as $did) {
                     $did = trim((string)$did);
-                    if ($did !== '') $depIds[] = $did;
+                    if ($did === '') continue;
+                    // Si le programme a des départs, ne conserver que les IDs encore existants
+                    if (!empty($validDepartIds) && !isset($validDepartIds[$did])) {
+                        continue;
+                    }
+                    $depIds[] = $did;
                 }
                 $depIds = array_values(array_unique($depIds));
             }
-            $allDeps = array_key_exists('all_departs', $of) ? !empty($of['all_departs']) : empty($depIds);
+            // Si tous les depart_ids pointaient vers d'anciens départs supprimés/réimportés, rebasculer sur Tous les départs
+            $allDeps = array_key_exists('all_departs', $of) ? (!empty($of['all_departs']) || empty($depIds)) : empty($depIds);
 
             $officials[] = array(
                 'id'          => !empty($of['id']) ? (string)$of['id'] : pp_uid('off'),
@@ -550,6 +564,53 @@ function pp_normalize_data($raw, $tourId = 0) {
         'officials_settings' => $offSettings,
         'officials'          => $officials,
     );
+}
+
+/**
+ * Construit une table de correspondance [ancien_depart_id => nouveau_depart_id]
+ * lors d'un ré-import depuis Ianseo (par ID exact, numéro de session, nom ou position).
+ */
+function pp_build_depart_remap(array $oldDeparts, array $newDays) {
+    $newFlat = array();
+    foreach ($newDays as $d) {
+        if (empty($d['departs']) || !is_array($d['departs'])) continue;
+        foreach ($d['departs'] as $dep) {
+            $newFlat[] = array(
+                'id'            => (string)($dep['id'] ?? ''),
+                'name'          => mb_strtolower(trim((string)($dep['name'] ?? '')), 'UTF-8'),
+                'session_order' => (int)($dep['session_order'] ?? 0),
+            );
+        }
+    }
+    if (empty($newFlat)) return array();
+
+    $byId   = array();
+    $bySes  = array();
+    $byName = array();
+    foreach ($newFlat as $nf) {
+        $byId[$nf['id']] = $nf['id'];
+        if ($nf['session_order'] > 0) $bySes[$nf['session_order']] = $nf['id'];
+        if ($nf['name'] !== '' && !isset($byName[$nf['name']])) $byName[$nf['name']] = $nf['id'];
+    }
+
+    $map = array();
+    foreach (array_values($oldDeparts) as $idx => $od) {
+        if (!is_array($od) || empty($od['id'])) continue;
+        $oid  = (string)$od['id'];
+        $oses = (int)($od['session_order'] ?? 0);
+        $onam = mb_strtolower(trim((string)($od['name'] ?? '')), 'UTF-8');
+
+        if (isset($byId[$oid])) {
+            $map[$oid] = $byId[$oid];
+        } elseif ($oses > 0 && isset($bySes[$oses])) {
+            $map[$oid] = $bySes[$oses];
+        } elseif ($onam !== '' && isset($byName[$onam])) {
+            $map[$oid] = $byName[$onam];
+        } elseif (isset($newFlat[$idx])) {
+            $map[$oid] = $newFlat[$idx]['id'];
+        }
+    }
+    return $map;
 }
 
 /**
@@ -1053,12 +1114,13 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
     $daysOut = array();
     $dayIndexByDate = array();
 
-    // Helper pour créer ou récupérer une journée
+    // Helper pour créer ou récupérer une journée (ID stable basé sur la date)
     $ensureDay = function($date) use (&$daysOut, &$dayIndexByDate) {
         if (!isset($dayIndexByDate[$date])) {
             $dayIndexByDate[$date] = count($daysOut);
+            $safeDate = preg_replace('/[^0-9A-Za-z_-]/', '', (string)$date);
             $daysOut[] = array(
-                'id'                => pp_uid('day'),
+                'id'                => $safeDate !== '' ? ('day_' . $safeDate) : pp_uid('day'),
                 'date'              => $date,
                 'label'             => pp_format_date_fr($date),
                 'note'              => '',
@@ -1069,19 +1131,24 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
         return $dayIndexByDate[$date];
     };
 
-    // Helper pour créer ou récupérer un départ dans une journée
+    // Helper pour créer ou récupérer un départ dans une journée (ID déterministe par session Ianseo)
     $departIdxMap = array(); // "$date|$depKey" => idx
     $ensureDepart = function($date, $depKey, $depName, $sessionOrder = 0) use (&$daysOut, &$departIdxMap, $ensureDay) {
         $dIdx = $ensureDay($date);
         $fullKey = $date . '|' . $depKey;
         if (!isset($departIdxMap[$fullKey])) {
             $departIdxMap[$fullKey] = count($daysOut[$dIdx]['departs']);
+            $sesInt = (int)$sessionOrder;
+            $safeDate = preg_replace('/[^0-9A-Za-z_-]/', '', (string)$date);
+            $stableDepId = ($sesInt > 0)
+                ? ('dep_ses_' . $sesInt)
+                : ('dep_day_' . $safeDate . '_' . strtolower(preg_replace('/[^0-9A-Za-z_-]/', '', (string)$depKey)));
             $daysOut[$dIdx]['departs'][] = array(
-                'id'                => pp_uid('dep'),
+                'id'                => $stableDepId,
                 'name'              => $depName,
                 'subtitle'          => '',
                 'categories'        => '',
-                'session_order'     => (int)$sessionOrder,
+                'session_order'     => $sesInt,
                 'page_break_before' => false,
                 'items'             => array(),
             );
@@ -1179,34 +1246,26 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
                     $targetSes = $best;
                 }
             } elseif ($t === 'I' || $t === 'T') {
-                // Duels : essayer de deviner le départ via les codes d'épreuves (Events)
-                $evCodes = array_filter(array_map('trim', explode(',', (string)$it->Events)));
-                $votes = array();
-                foreach ($evCodes as $code) {
-                    // Retirer suffixes de classement (ex. S3FCL5-8 -> S3FCL)
-                    $baseCode = preg_replace('/\d+-\d+$/', '', $code);
-                    if (isset($eventToSession[$code])) {
-                        $s = $eventToSession[$code];
-                        $votes[$s] = ($votes[$s] ?? 0) + 1;
-                    } elseif (isset($eventToSession[$baseCode])) {
-                        $s = $eventToSession[$baseCode];
-                        $votes[$s] = ($votes[$s] ?? 0) + 1;
+                // Duels : rattacher uniquement à un départ de la MÊME journée dont le tir de qualification a commencé avant ce duel
+                $tMin = pp_time_to_min($time);
+                $eligibleSes = array();
+                foreach ($sessionsOfDay as $sInfo) {
+                    $sMin = pp_time_to_min($sInfo['start']);
+                    if ($sMin < 0 || $tMin >= $sMin) {
+                        $eligibleSes[$sInfo['order']] = $sInfo;
                     }
                 }
-                if (!empty($votes)) {
-                    arsort($votes);
-                    $targetSes = (int)array_key_first($votes);
-                } else {
-                    // Sinon dernier départ dont le tir de qualif a commencé avant ce duel
-                    $tMin = pp_time_to_min($time);
-                    $best = $lastActiveSessionOrder;
-                    foreach ($sessionsOfDay as $sInfo) {
-                        $sMin = pp_time_to_min($sInfo['start']);
-                        if ($sMin >= 0 && $tMin > $sMin) {
-                            $best = $sInfo['order'];
-                        }
+                if (count($eligibleSes) === 1) {
+                    $targetSes = (int)array_key_first($eligibleSes);
+                } elseif (!empty($eligibleSes)) {
+                    // Priorité au dernier départ de la journée déjà commencé avant ce créneau de duels
+                    $best = 0;
+                    foreach ($eligibleSes as $ord => $sInfo) {
+                        $best = (int)$ord;
                     }
                     $targetSes = $best;
+                } else {
+                    $targetSes = $lastActiveSessionOrder;
                 }
             } else {
                 $targetSes = $lastActiveSessionOrder;
@@ -1561,28 +1620,19 @@ function pp_import_native_schedule($tourId, $duelMode = 'simplified', $includeWa
             $fwTgt  = trim((string)$fw->FwTargets);
             $fwOpt  = trim((string)$fw->FwOptions);
 
-            // Rattacher l'échauffement au bon Départ via l'épreuve (QuSession) ou via l'horaire des départs du jour
-            $targetSes = 0;
-            $baseCode = preg_replace('/\d+-\d+$/', '', $fwEv);
-            if ($fwEv !== '' && isset($eventToSession[$fwEv])) {
-                $targetSes = $eventToSession[$fwEv];
-            } elseif ($baseCode !== '' && isset($eventToSession[$baseCode])) {
-                $targetSes = $eventToSession[$baseCode];
-            } else {
-                $sessionsOfDay = array();
-                foreach ($sessionsByOrder as $ord => $sInfo) {
-                    if ($sInfo['day'] === $fwDate) $sessionsOfDay[] = $sInfo;
+            // Rattacher l'échauffement au bon Départ de la MÊME journée (dernier départ commencé avant l'échauffement)
+            $sessionsOfDay = array();
+            foreach ($sessionsByOrder as $ord => $sInfo) {
+                if ($sInfo['day'] === $fwDate) $sessionsOfDay[] = $sInfo;
+            }
+            usort($sessionsOfDay, function($a, $b) { return strcmp($a['start'], $b['start']); });
+            $tMin = pp_time_to_min($fwTime);
+            $targetSes = !empty($sessionsOfDay) ? (int)$sessionsOfDay[0]['order'] : 0;
+            foreach ($sessionsOfDay as $sInfo) {
+                $sMin = pp_time_to_min($sInfo['start']);
+                if ($sMin >= 0 && $tMin >= $sMin) {
+                    $targetSes = (int)$sInfo['order'];
                 }
-                usort($sessionsOfDay, function($a, $b) { return strcmp($a['start'], $b['start']); });
-                $tMin = pp_time_to_min($fwTime);
-                $best = !empty($sessionsOfDay) ? $sessionsOfDay[0]['order'] : 0;
-                foreach ($sessionsOfDay as $sInfo) {
-                    $sMin = pp_time_to_min($sInfo['start']);
-                    if ($sMin >= 0 && $tMin >= $sMin) {
-                        $best = $sInfo['order'];
-                    }
-                }
-                $targetSes = $best;
             }
 
             if ($targetSes > 0 && isset($sessionsByOrder[$targetSes])) {
